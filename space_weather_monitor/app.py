@@ -8,29 +8,16 @@ from typing import Any
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from .alert_engine import AlertEngine
 from .config import load_config, load_state, save_config, save_state
+from .landing_page import build_landing_page_state
+from .landing_page_view import LandingPageView
 from .models import GeomagneticOutlookDay, SpaceWeatherSnapshot
 from .noaa_client import NoaaClient, active_warning_max, forecast_max, observed_max
 from .notifiers import Notifier
-from .presentation import classify_data_health, observation_is_stale
-from .util import human_age, kp_class, kp_color_hex, kp_to_g_level, parse_noaa_datetime, utc_now
-
-
-CSS = b"""
-window { background: #20242b; color: #f2f2f2; }
-label { color: #f2f2f2; }
-.dim { color: #b7bdc8; }
-.value { font-size: 34px; font-weight: bold; }
-.status-calm { color: #8fd19e; font-weight: bold; }
-.status-active { color: #ffd166; font-weight: bold; }
-.status-storm { color: #ff8c69; font-weight: bold; }
-.status-error { color: #ff6b6b; font-weight: bold; }
-.status-fallback { color: #f0b86e; font-weight: bold; }
-.section-title { font-weight: bold; }
-"""
+from .util import kp_to_g_level, parse_noaa_datetime, utc_now
 
 
 class SettingsDialog(Gtk.Dialog):
@@ -450,14 +437,9 @@ class DetailsDialog(Gtk.Dialog):
 class MonitorWindow(Gtk.ApplicationWindow):
     def __init__(self, application: Gtk.Application, start_monitoring: bool = True) -> None:
         super().__init__(application=application, title="Space Weather Monitor")
-        self.set_default_size(520, 400)
-        self.set_resizable(False)
-
-        provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
-        Gtk.StyleContext.add_provider_for_screen(
-            self.get_screen(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+        self.set_default_size(640, 700)
+        self.set_size_request(480, 520)
+        self.set_resizable(True)
 
         self.config = load_config()
         self.state = load_state()
@@ -482,90 +464,27 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self._initial_refresh_id = GLib.idle_add(self._initial_refresh)
 
     def _build_ui(self) -> None:
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
-        self.add(outer)
+        self.landing_page_view = LandingPageView(self.get_screen())
+        self.add(self.landing_page_view.root)
 
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        outer.pack_start(top, False, False, 0)
-
-        kp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        top.pack_start(kp_box, True, True, 0)
-        self.kp_title = Gtk.Label(label="OPERATIONAL PLANETARY Kp", xalign=0)
-        self.kp_title.get_style_context().add_class("dim")
-        kp_box.pack_start(self.kp_title, False, False, 0)
-        self.kp_label = Gtk.Label(label="—", xalign=0)
-        self.kp_label.get_style_context().add_class("value")
-        kp_box.pack_start(self.kp_label, False, False, 0)
-
-        status_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        top.pack_end(status_box, False, False, 0)
-        self.status_label = Gtk.Label(label="STARTING")
-        self.status_label.get_style_context().add_class("status-active")
-        status_box.pack_start(self.status_label, False, False, 0)
-        self.g_label = Gtk.Label(label="Waiting for NOAA")
-        status_box.pack_start(self.g_label, False, False, 0)
-
-        info_grid = Gtk.Grid(column_spacing=12, row_spacing=5)
-        outer.pack_start(info_grid, False, False, 0)
-        self.updated_label = self._info_row(info_grid, 0, "Primary interval", "Waiting")
-        self.minute_label = self._info_row(info_grid, 1, "Developing 1m estimate", "Waiting")
-        self.observed_label = self._info_row(info_grid, 2, "Latest 3h observed", "Waiting")
-        self.warning_label = self._info_row(info_grid, 3, "Active warning", "Waiting")
-        self.forecast_label = self._info_row(info_grid, 4, "24h forecast max", "Waiting")
-        self.source_label = self._info_row(info_grid, 5, "Data status", "Connecting")
-        self.source_label.set_max_width_chars(56)
-        self.source_label.set_ellipsize(Pango.EllipsizeMode.END)
-
-        alert_frame = Gtk.Frame(label="Latest official geomagnetic message")
-        outer.pack_start(alert_frame, True, True, 0)
-        self.alert_label = Gtk.Label(label="None loaded", xalign=0, yalign=0)
-        self.alert_label.set_line_wrap(True)
-        self.alert_label.set_max_width_chars(58)
-        self.alert_label.set_margin_start(8)
-        self.alert_label.set_margin_end(8)
-        self.alert_label.set_margin_top(8)
-        self.alert_label.set_margin_bottom(8)
-        alert_frame.add(self.alert_label)
-
-        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        outer.pack_end(buttons, False, False, 0)
-        self.refresh_button = Gtk.Button(label="Refresh")
+        self.refresh_button = self.landing_page_view.refresh_button
         self.refresh_button.connect("clicked", self._manual_refresh)
-        buttons.pack_start(self.refresh_button, False, False, 0)
-        details = Gtk.Button(label="Details")
-        details.connect("clicked", self._open_details)
-        buttons.pack_start(details, False, False, 0)
-        settings = Gtk.Button(label="Settings")
-        settings.connect("clicked", self._open_settings)
-        buttons.pack_start(settings, False, False, 0)
-        self.mute_button = Gtk.Button(label="Mute 1 hour")
+        self.landing_page_view.details_button.connect("clicked", self._open_details)
+        self.landing_page_view.settings_button.connect("clicked", self._open_settings)
+        self.mute_button = self.landing_page_view.mute_button
         self.mute_button.connect("clicked", self._toggle_mute)
-        buttons.pack_start(self.mute_button, False, False, 0)
-        test = Gtk.MenuButton(label="Test")
-        menu = Gtk.Menu()
-        for label, callback in (
-            ("Desktop notification", self._test_notification),
-            ("Speech", self._test_speech),
-        ):
-            item = Gtk.MenuItem(label=label)
-            item.connect("activate", callback)
-            menu.append(item)
-        menu.show_all()
-        test.set_popup(menu)
-        buttons.pack_end(test, False, False, 0)
+        self.landing_page_view.notification_test_item.connect(
+            "activate",
+            self._test_notification,
+        )
+        self.landing_page_view.speech_test_item.connect(
+            "activate",
+            self._test_speech,
+        )
 
         self.show_all()
         if self.config.get("launch_minimized", False):
             self.iconify()
-
-    @staticmethod
-    def _info_row(grid: Gtk.Grid, row: int, heading: str, value: str) -> Gtk.Label:
-        heading_label = Gtk.Label(label=heading, xalign=0)
-        heading_label.get_style_context().add_class("dim")
-        value_label = Gtk.Label(label=value, xalign=0)
-        grid.attach(heading_label, 0, row, 1, 1)
-        grid.attach(value_label, 1, row, 1, 1)
-        return value_label
 
     def _schedule_timer(self) -> None:
         self._remove_source("_timer_id")
@@ -608,8 +527,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._poll_in_progress = True
         self._manual_refresh_in_progress = bool(manual)
         if manual:
-            self.refresh_button.set_label("Refreshing…")
-            self.refresh_button.set_sensitive(False)
+            self.landing_page_view.set_refresh_in_progress(True)
         self._poll_thread = threading.Thread(
             target=self._poll_worker,
             name="space-weather-noaa-refresh",
@@ -631,8 +549,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
             return False
         self._poll_in_progress = False
         if self._manual_refresh_in_progress:
-            self.refresh_button.set_label("Refresh")
-            self.refresh_button.set_sensitive(True)
+            self.landing_page_view.set_refresh_in_progress(False)
         self._manual_refresh_in_progress = False
         self.snapshot = snapshot
         events = self.engine.update(snapshot)
@@ -644,124 +561,16 @@ class MonitorWindow(Gtk.ApplicationWindow):
         return False
 
     def _render(self, snapshot: SpaceWeatherSnapshot, failures: list[str]) -> None:
-        now = utc_now()
-        self._set_status_class("status-calm")
-        if snapshot.kp is None:
-            self.kp_title.set_text("OPERATIONAL PLANETARY Kp")
-            self.kp_label.set_text("—")
-            self.g_label.set_text("No authoritative value")
-            self.status_label.set_text("OFFLINE")
-            self._set_status_class("status-error")
-            self.updated_label.set_text("No current three-hour or provisional observation")
-        else:
-            observation = snapshot.kp
-            kp = observation.estimated_kp
-            stale = observation_is_stale(observation, self.config, now)
-            _level, label = kp_to_g_level(kp)
-            title_by_kind = {
-                "three_hour_current_estimated": "CURRENT 3-HOUR Kp ESTIMATE",
-                "three_hour_current_observed": "CURRENT 3-HOUR OBSERVED Kp",
-                "three_hour_observed": "LATEST OBSERVED PLANETARY Kp",
-                "minute_only": "DEVELOPING 1-MINUTE Kp",
-            }
-            self.kp_title.set_text(title_by_kind.get(observation.source_kind, "OPERATIONAL PLANETARY Kp"))
-            self.kp_label.set_markup(f'<span foreground="{kp_color_hex(kp)}">{kp:.2f}</span>')
-            primary_class = kp_class(kp)
-            hold_class = snapshot.hold_kp_class or 0
-            state_class = max(primary_class, hold_class)
-            if hold_class > primary_class:
-                hold_level = min(5, max(1, hold_class - 4))
-                self.status_label.set_text(f"G{hold_level} ALERT HELD")
-                self.g_label.set_text(f"Current: {label} · Kp {kp:.2f}")
-                self.g_label.set_tooltip_text(snapshot.hold_reason)
-            elif observation.drives_threshold_alerts:
-                self.g_label.set_text(f"{label} · Kp class {primary_class}")
-                self.g_label.set_tooltip_text(None)
-            else:
-                self.g_label.set_text(f"Provisional only · {label}")
-                self.g_label.set_tooltip_text(None)
-            self.updated_label.set_text(self._format_primary_observation(observation, now))
-
-            if stale:
-                self.status_label.set_text("STALE")
-                self._set_status_class("status-error")
-            elif not observation.drives_threshold_alerts and hold_class >= 5:
-                self._set_status_class("status-storm")
-            elif not observation.drives_threshold_alerts:
-                self.status_label.set_text("PROVISIONAL")
-                self._set_status_class("status-fallback")
-            elif state_class >= 5:
-                if hold_class <= primary_class:
-                    level = min(5, max(1, state_class - 4))
-                    self.status_label.set_text(f"G{level} STORM")
-                self._set_status_class("status-storm")
-            elif state_class >= float(self.config["visual_threshold"]):
-                self.status_label.set_text("ACTIVE")
-                self._set_status_class("status-active")
-            elif observation.source_kind == "three_hour_observed":
-                self.status_label.set_text("OBSERVED")
-                self._set_status_class("status-fallback")
-            else:
-                self.status_label.set_text("CURRENT")
-
-        if snapshot.minute_kp is not None:
-            minute = snapshot.minute_kp
-            age = (now - minute.time_utc).total_seconds()
-            local = minute.time_utc.astimezone().strftime("%H:%M %Z")
-            self.minute_label.set_text(f"Kp {minute.estimated_kp:.2f} · {local} · {human_age(age)} old")
-        elif "minute_kp" in snapshot.errors:
-            self.minute_label.set_text("Unavailable · " + self._short_error(snapshot.errors["minute_kp"]))
-        else:
-            self.minute_label.set_text("Unavailable")
-
-        if snapshot.observed_kp is not None:
-            observed = snapshot.observed_kp
-            interval = self._format_interval(observed.time_utc, observed.period_end_utc)
-            _level, observed_label = kp_to_g_level(observed.estimated_kp)
-            self.observed_label.set_text(f"Kp {observed.estimated_kp:.2f} · {observed_label} · {interval}")
-        elif "observed_kp" in snapshot.errors:
-            self.observed_label.set_text("Unavailable · " + self._short_error(snapshot.errors["observed_kp"]))
-        else:
-            self.observed_label.set_text("Unavailable")
-
-        warning = active_warning_max(snapshot.alerts, now=now)
-        if warning is not None:
-            valid_to = warning.valid_to_utc.astimezone().strftime("%a %H:%M %Z") if warning.valid_to_utc else "unknown"
-            scale = warning.noaa_scale or kp_to_g_level(float(warning.threshold_kp or 0))[1]
-            self.warning_label.set_text(f"Kp {warning.threshold_kp} · {scale} · until {valid_to}")
-        elif "alerts" in snapshot.errors:
-            self.warning_label.set_text("Unknown · official messages unavailable")
-        else:
-            self.warning_label.set_text("None active")
-
-        maximum = forecast_max(snapshot.forecast, now=now)
-        if maximum:
-            local = maximum.time_utc.astimezone().strftime("%a %H:%M")
-            _level, label = kp_to_g_level(maximum.kp)
-            self.forecast_label.set_text(f"Kp {maximum.kp:.2f} · {label} · {local}")
-        elif "forecast" in snapshot.errors:
-            self.forecast_label.set_text("Unavailable · " + self._short_error(snapshot.errors["forecast"]))
-        else:
-            self.forecast_label.set_text("No future forecast points")
-
-        if snapshot.alerts:
-            latest = snapshot.alerts[0]
-            local = latest.issue_time_utc.astimezone().strftime("%Y-%m-%d %H:%M %Z")
-            scale = f" · {latest.noaa_scale}" if latest.noaa_scale else ""
-            self.alert_label.set_text(f"{latest.headline}{scale}\nIssued {local} · {latest.product_id}")
-        elif "alerts" in snapshot.errors:
-            self.alert_label.set_text("Official messages unavailable\n" + self._short_error(snapshot.errors["alerts"]))
-        else:
-            self.alert_label.set_text("No current geomagnetic message")
-
-        health = classify_data_health(snapshot, self.config, now=now, output_failures=failures)
-        self.source_label.set_text(health.text)
-        details = []
-        if health.tooltip:
-            details.append(health.tooltip)
-        if snapshot.hold_reason:
-            details.append(f"alert hold: {snapshot.hold_reason}")
-        self.source_label.set_tooltip_text("\n".join(details) if details else None)
+        render_now = utc_now()
+        local_tz = render_now.astimezone().tzinfo
+        page_state = build_landing_page_state(
+            snapshot,
+            self.config,
+            now=render_now,
+            local_tz=local_tz,
+            output_failures=failures,
+        )
+        self.landing_page_view.render(page_state)
         self._update_mute_button()
 
     def _on_delete_event(self, *_args) -> bool:
@@ -795,18 +604,6 @@ class MonitorWindow(Gtk.ApplicationWindow):
         if application is not None:
             application.quit()
 
-    def _format_primary_observation(self, observation, now) -> str:
-        if observation.period_end_utc is not None:
-            interval = self._format_interval(observation.time_utc, observation.period_end_utc)
-            if observation.source_kind == "three_hour_current_estimated":
-                return f"{interval} · current NOAA estimate"
-            if observation.source_kind == "three_hour_current_observed":
-                return f"{interval} · current observed interval"
-            return f"{interval} · latest completed observation"
-        local = observation.time_utc.astimezone().strftime("%Y-%m-%d %H:%M %Z")
-        age = (now - observation.time_utc).total_seconds()
-        return f"{local} · {human_age(age)} old · provisional only"
-
     @staticmethod
     def _format_interval(start_utc, end_utc) -> str:
         if end_utc is None:
@@ -821,12 +618,6 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def _short_error(error: str, limit: int = 72) -> str:
         compact = " ".join(str(error).split())
         return compact if len(compact) <= limit else compact[: limit - 1] + "…"
-
-    def _set_status_class(self, class_name: str) -> None:
-        context = self.status_label.get_style_context()
-        for name in ("status-calm", "status-active", "status-storm", "status-error", "status-fallback"):
-            context.remove_class(name)
-        context.add_class(class_name)
 
     def _open_details(self, *_args) -> None:
         if self.snapshot is None:
@@ -887,12 +678,14 @@ class MonitorWindow(Gtk.ApplicationWindow):
             try:
                 until = parse_noaa_datetime(str(muted_until))
                 if utc_now() < until:
-                    self.mute_button.set_label(f"Muted until {until.astimezone().strftime('%H:%M')}")
+                    self.landing_page_view.set_mute_label(
+                        f"Muted until {until.astimezone().strftime('%H:%M')}"
+                    )
                     return
             except ValueError:
                 pass
         self.state["muted_until"] = None
-        self.mute_button.set_label("Mute 1 hour")
+        self.landing_page_view.set_mute_label("Mute 1 hour")
 
     def _test_notification(self, *_args) -> None:
         from .models import AlertEvent
