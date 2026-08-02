@@ -1,0 +1,17 @@
+:Product: Geomagnetic Forecast
+:Issued: 2026 Aug 01 2205 UTC
+# Prepared by the U.S. Dept. of Commerce, NOAA, Space Weather Prediction Center
+#
+NOAA Ap Index Forecast
+Observed Ap 31 Jul 005
+Estimated Ap 01 Aug 007
+Predicted Ap 02 Aug-04 Aug 034-012-005
+
+NOAA Geomagnetic Activity Probabilities 02 Aug-04 Aug
+Active                15/35/15
+Minor storm           25/20/01
+Moderate storm        40/10/01
+Strong-Extreme storm  10/01/01
+NOAA Kp index forecast 02 Aug - 04 Aug
+             Aug 02    Aug 03    Aug 04
+00-03UT        5.00      3.33      1.67

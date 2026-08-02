@@ -1,0 +1,6 @@
+[
+  {"time_tag":"2026-08-02T15:00:00","kp":5.67,"observed":"observed","noaa_scale":"G2"},
+  {"time_tag":"2026-08-02T18:00:00","kp":5.00,"observed":"estimated","noaa_scale":"G1"},
+  {"time_tag":"2026-08-02T21:00:00","kp":6.00,"observed":"estimated","noaa_scale":"G2"},
+  {"time_tag":"2026-08-03T00:00:00","kp":4.00,"observed":"predicted","noaa_scale":null}
+]

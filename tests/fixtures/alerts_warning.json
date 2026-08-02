@@ -1,0 +1,12 @@
+[
+  {
+    "product_id":"K06W",
+    "issue_datetime":"2026-08-02 17:48:38.617",
+    "message":"WARNING: Geomagnetic K-index of 6 expected\nValid From: 2026 Aug 02 1745 UTC\nValid To: 2026 Aug 02 2359 UTC\nNOAA Scale: G2 - Moderate"
+  },
+  {
+    "product_id":"K05A",
+    "issue_datetime":"2026-08-02 17:12:44.913",
+    "message":"ALERT: Geomagnetic K-index of 5\nThreshold Reached: 2026 Aug 02 1712 UTC\nNOAA Scale: G1 - Minor"
+  }
+]

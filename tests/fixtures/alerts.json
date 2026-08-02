@@ -1,0 +1,12 @@
+[
+  {
+    "product_id":"K05A",
+    "issue_datetime":"2026-08-02 17:12:44.913",
+    "message":"Space Weather Message Code: ALTK05\r\nIssue Time: 2026 Aug 02 1712 UTC\r\n\r\nALERT: Geomagnetic K-index of 5\nNoaa Scale: G1 - Minor"
+  },
+  {
+    "product_id":"EF3A",
+    "issue_datetime":"2026-08-02 16:00:00.000",
+    "message":"ALERT: Electron flux exceeded threshold"
+  }
+]
