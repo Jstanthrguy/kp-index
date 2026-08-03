@@ -11,6 +11,14 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from .alert_engine import AlertEngine
+from .appearance import (
+    APPEARANCE_PALETTE_KEY,
+    GRADIENT_CHOICES,
+    HERO_GRADIENT_STRENGTH_KEY,
+    PALETTE_CHOICES,
+    REDUCED_VISUAL_EFFECTS_KEY,
+    build_appearance_state,
+)
 from .config import load_config, load_state, save_config, save_state
 from .landing_page import build_landing_page_state
 from .landing_page_view import LandingPageView
@@ -35,18 +43,19 @@ class SettingsDialog(Gtk.Dialog):
         self.set_keep_above(bool(parent.config.get("always_on_top", True)))
         self._config = dict(config)
         self.controls: dict[str, Gtk.Widget] = {}
+        self._choice_keys: set[str] = set()
         self._dirty = False
 
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         outer.set_border_width(10)
         self.get_content_area().add(outer)
 
-        notebook = Gtk.Notebook()
-        notebook.set_hexpand(True)
-        notebook.set_vexpand(True)
-        outer.pack_start(notebook, True, True, 0)
+        self.notebook = Gtk.Notebook()
+        self.notebook.set_hexpand(True)
+        self.notebook.set_vexpand(True)
+        outer.pack_start(self.notebook, True, True, 0)
 
-        alerts_grid = self._new_tab(notebook, "Alerts")
+        alerts_grid = self._new_tab(self.notebook, "Alerts")
         row = 0
         row = self._section(alerts_grid, row, "Display")
         row = self._threshold_combo(alerts_grid, row, "Visual activity threshold", "visual_threshold")
@@ -73,7 +82,7 @@ class SettingsDialog(Gtk.Dialog):
             "All values remain editable even while their output channel is disabled. Saved values become active when the channel is enabled.",
         )
 
-        messages_grid = self._new_tab(notebook, "NOAA Messages")
+        messages_grid = self._new_tab(self.notebook, "NOAA Messages")
         row = 0
         row = self._section(messages_grid, row, "Official product notifications")
         row = self._check(messages_grid, row, "NOAA threshold alerts", "official_alert_notifications")
@@ -88,7 +97,30 @@ class SettingsDialog(Gtk.Dialog):
             "These choices are independently configurable. Desktop or speech delivery occurs only when the corresponding output is enabled on the Alerts tab.",
         )
 
-        behavior_grid = self._new_tab(notebook, "Behavior")
+        appearance_grid = self._new_tab(self.notebook, "Appearance")
+        row = 0
+        row = self._choice(
+            appearance_grid,
+            row,
+            "Palette",
+            APPEARANCE_PALETTE_KEY,
+            PALETTE_CHOICES,
+        )
+        row = self._choice(
+            appearance_grid,
+            row,
+            "Hero gradient",
+            HERO_GRADIENT_STRENGTH_KEY,
+            GRADIENT_CHOICES,
+        )
+        self._check(
+            appearance_grid,
+            row,
+            "Reduced visual effects (use a flat hero surface)",
+            REDUCED_VISUAL_EFFECTS_KEY,
+        )
+
+        behavior_grid = self._new_tab(self.notebook, "Behavior")
         row = 0
         row = self._section(behavior_grid, row, "Window")
         row = self._check(behavior_grid, row, "Keep window above other windows", "always_on_top")
@@ -207,6 +239,26 @@ class SettingsDialog(Gtk.Dialog):
         grid.attach(control, 1, row, 1, 1)
         return row + 1
 
+    def _choice(
+        self,
+        grid: Gtk.Grid,
+        row: int,
+        label: str,
+        key: str,
+        choices: tuple[tuple[str, str], ...],
+    ) -> int:
+        self._label(grid, row, label)
+        control = Gtk.ComboBoxText()
+        for value, display in choices:
+            control.append(value, display)
+        control.set_active_id(str(self._config[key]))
+        control.set_hexpand(True)
+        self._make_editable(control)
+        self._choice_keys.add(key)
+        self.controls[key] = control
+        grid.attach(control, 1, row, 1, 1)
+        return row + 1
+
     def _spin(self, grid, row, label, key, minimum, maximum, step):
         self._label(grid, row, label)
         control = Gtk.SpinButton.new_with_range(minimum, maximum, step)
@@ -276,8 +328,8 @@ class SettingsDialog(Gtk.Dialog):
             elif isinstance(control, Gtk.ComboBoxText):
                 active = control.get_active_id()
                 if active is None:
-                    raise ValueError(f"{key} has no selected threshold")
-                result[key] = float(active)
+                    raise ValueError(f"{key} has no selected value")
+                result[key] = active if key in self._choice_keys else float(active)
             elif isinstance(control, Gtk.CheckButton):
                 result[key] = control.get_active()
             elif isinstance(control, Gtk.Entry):
@@ -442,6 +494,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.set_resizable(True)
 
         self.config = load_config()
+        self.appearance_state = build_appearance_state(self.config)
         self.state = load_state()
         self.client = NoaaClient(int(self.config["network_timeout_seconds"]))
         self.engine = AlertEngine(self.config, self.state)
@@ -464,7 +517,10 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self._initial_refresh_id = GLib.idle_add(self._initial_refresh)
 
     def _build_ui(self) -> None:
-        self.landing_page_view = LandingPageView(self.get_screen())
+        self.landing_page_view = LandingPageView(
+            self.get_screen(),
+            self.appearance_state,
+        )
         self.add(self.landing_page_view.root)
 
         self.refresh_button = self.landing_page_view.refresh_button
@@ -647,6 +703,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def _apply_settings(self, updated: dict[str, Any]) -> None:
         save_config(updated)
         self.config = load_config()
+        self.appearance_state = build_appearance_state(self.config)
+        self.landing_page_view.set_appearance(self.appearance_state)
         self.client = NoaaClient(int(self.config["network_timeout_seconds"]))
         self.engine.config = self.config
         self.notifier.config = self.config
@@ -838,14 +896,51 @@ class SpaceWeatherApplication(Gtk.Application):
             "network_timeout_seconds": 15,
             "stale_after_minutes": 12,
             "fallback_stale_after_minutes": 420,
+            APPEARANCE_PALETTE_KEY: "low_light",
+            HERO_GRADIENT_STRENGTH_KEY: "strong",
+            REDUCED_VISUAL_EFFECTS_KEY: True,
         }
         try:
+            tab_names = [
+                dialog.notebook.get_tab_label_text(
+                    dialog.notebook.get_nth_page(index)
+                )
+                for index in range(dialog.notebook.get_n_pages())
+            ]
+            if "Appearance" not in tab_names:
+                raise AssertionError("Appearance tab is missing")
+            for key in (
+                APPEARANCE_PALETTE_KEY,
+                HERO_GRADIENT_STRENGTH_KEY,
+                REDUCED_VISUAL_EFFECTS_KEY,
+            ):
+                if key not in dialog.controls:
+                    raise AssertionError(f"missing appearance control: {key}")
+            for key, choices in (
+                (APPEARANCE_PALETTE_KEY, PALETTE_CHOICES),
+                (HERO_GRADIENT_STRENGTH_KEY, GRADIENT_CHOICES),
+            ):
+                control = dialog.controls[key]
+                if not isinstance(control, Gtk.ComboBoxText):
+                    raise TypeError(f"{key} is not a bounded selection")
+                for value, _display in choices:
+                    control.set_active_id(value)
+                    if control.get_active_id() != value:
+                        raise AssertionError(f"{key} cannot select {value}")
+            reduced_control = dialog.controls[REDUCED_VISUAL_EFFECTS_KEY]
+            if not isinstance(reduced_control, Gtk.CheckButton):
+                raise TypeError("reduced visual effects is not a boolean control")
+            reduced_control.set_active(False)
+            reduced_control.set_active(True)
             for key, value in expected.items():
                 control = dialog.controls[key]
                 if isinstance(control, Gtk.SpinButton):
                     control.set_value(float(value))
                 elif isinstance(control, Gtk.ComboBoxText):
-                    control.set_active_id(str(int(float(value))))
+                    if key in dialog._choice_keys:
+                        control.set_active_id(str(value))
+                    else:
+                        control.set_active_id(str(int(float(value))))
                 elif isinstance(control, Gtk.CheckButton):
                     control.set_active(bool(value))
                 elif isinstance(control, Gtk.Entry):
@@ -859,11 +954,37 @@ class SpaceWeatherApplication(Gtk.Application):
                 if updated[key] != value:
                     raise AssertionError(f"{key}: expected {value!r}, got {updated[key]!r}")
             print("SETTINGS_SMOKE_TEST=CONTROLS_PASS", flush=True)
+            if window._poll_thread is not None or window._poll_in_progress:
+                raise AssertionError("unexpected refresh before appearance Apply")
             window._apply_settings(updated)
+            dialog.mark_applied(window.config)
+            expected_appearance = build_appearance_state(expected)
+            if window.appearance_state != expected_appearance:
+                raise AssertionError("Apply did not activate appearance state")
+            if window.landing_page_view.appearance_state != expected_appearance:
+                raise AssertionError("Apply did not activate the existing view")
+            if window._poll_thread is not None or window._poll_in_progress:
+                raise AssertionError("appearance Apply triggered a network refresh")
             reloaded = load_config()
             for key, value in expected.items():
                 if reloaded[key] != value:
                     raise AssertionError(f"reload {key}: expected {value!r}, got {reloaded[key]!r}")
+            reopened = SettingsDialog(window, reloaded)
+            try:
+                for key in (
+                    APPEARANCE_PALETTE_KEY,
+                    HERO_GRADIENT_STRENGTH_KEY,
+                ):
+                    control = reopened.controls[key]
+                    if not isinstance(control, Gtk.ComboBoxText):
+                        raise TypeError(f"reopened {key} is not a selection")
+                    if control.get_active_id() != expected[key]:
+                        raise AssertionError(f"reopened {key} does not reflect saved value")
+                control = reopened.controls[REDUCED_VISUAL_EFFECTS_KEY]
+                if not isinstance(control, Gtk.CheckButton) or not control.get_active():
+                    raise AssertionError("reopened reduced visual effects is not saved")
+            finally:
+                reopened.destroy()
             print("SETTINGS_SMOKE_TEST=PERSISTENCE_PASS", flush=True)
             self._settings_smoke_test_passed = True
         except Exception as exc:

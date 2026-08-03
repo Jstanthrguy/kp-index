@@ -35,6 +35,21 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "launch_minimized": False,
     "speech_rate": 0,
     "retained_alert_keys": 100,
+    "appearance_palette": "operational",
+    "hero_gradient_strength": "standard",
+    "reduced_visual_effects": False,
+}
+
+
+_APPEARANCE_ENUM_DEFAULTS = {
+    "appearance_palette": (
+        "operational",
+        frozenset(("operational", "high_contrast", "low_light")),
+    ),
+    "hero_gradient_strength": (
+        "standard",
+        frozenset(("subtle", "standard", "strong")),
+    ),
 }
 
 
@@ -57,11 +72,21 @@ def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
-def _merge_config(raw: dict[str, Any]) -> dict[str, Any]:
+def _merge_config(
+    raw: dict[str, Any],
+    *,
+    fallback_invalid_appearance: bool = False,
+) -> dict[str, Any]:
     merged = deepcopy(DEFAULT_CONFIG)
     for key, value in raw.items():
         if key in merged:
             merged[key] = value
+    if fallback_invalid_appearance:
+        for key, (default, allowed) in _APPEARANCE_ENUM_DEFAULTS.items():
+            if not isinstance(merged[key], str) or merged[key] not in allowed:
+                merged[key] = default
+        if type(merged["reduced_visual_effects"]) is not bool:
+            merged["reduced_visual_effects"] = False
     validate_config(merged)
     return merged
 
@@ -92,6 +117,12 @@ def validate_config(config: dict[str, Any]) -> None:
         hour, minute = map(int, parts)
         if hour not in range(24) or minute not in range(60):
             raise ValueError(f"{key} must use HH:MM")
+    for key, (_default, allowed) in _APPEARANCE_ENUM_DEFAULTS.items():
+        if not isinstance(config[key], str) or config[key] not in allowed:
+            values = ", ".join(sorted(allowed))
+            raise ValueError(f"{key} must be one of: {values}")
+    if type(config["reduced_visual_effects"]) is not bool:
+        raise ValueError("reduced_visual_effects must be a boolean")
 
 
 def load_config() -> dict[str, Any]:
@@ -104,7 +135,7 @@ def load_config() -> dict[str, Any]:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("Configuration root must be an object")
-        return _merge_config(raw)
+        return _merge_config(raw, fallback_invalid_appearance=True)
     except (OSError, json.JSONDecodeError, ValueError):
         backup = path.with_suffix(path.suffix + ".invalid")
         try:

@@ -5,35 +5,37 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from .appearance import AppearanceState
 from .landing_page import LandingPageState
 
 
-BASE_CSS = b"""
-window { background-color: #20242b; color: #f2f2f2; }
-label { color: #f2f2f2; }
-.landing-root { background-color: #20242b; }
+def _base_css(appearance: AppearanceState) -> bytes:
+    template = b"""
+window { background-color: @WINDOW@; color: @FOREGROUND@; }
+label { color: @FOREGROUND@; }
+.landing-root { background-color: @WINDOW@; }
 .landing-content { padding: 16px; }
 .landing-header { padding: 2px 2px 8px 2px; }
 .app-identity { font-size: 24px; font-weight: bold; }
-.dim { color: #b7bdc8; }
+.dim { color: @SECONDARY@; }
 .card {
-  background-color: #2a3039;
-  border: 1px solid #3b4350;
+  background-color: @CARD@;
+  border: 1px solid @BORDER@;
   border-radius: 10px;
   padding: 16px;
 }
-.card-title { color: #cbd2dc; font-weight: bold; }
+.card-title { color: @SECONDARY@; font-weight: bold; }
 .hero-card { padding: 20px; }
-.hero-authority { color: #eef1f5; font-weight: bold; }
-.hero-value { color: #ffffff; font-size: 56px; font-weight: bold; }
-.hero-scale { color: #ffffff; font-size: 19px; font-weight: bold; }
-.hero-detail { color: #edf0f4; }
+.hero-authority { color: @FOREGROUND@; font-weight: bold; }
+.hero-value { color: @FOREGROUND@; font-size: 56px; font-weight: bold; }
+.hero-scale { color: @FOREGROUND@; font-size: 19px; font-weight: bold; }
+.hero-detail { color: @FOREGROUND@; }
 .hold-badge {
-  background-color: #353b45;
-  border: 1px solid #687180;
+  background-color: @INSET@;
+  border: 1px solid @BORDER@;
   border-radius: 6px;
   padding: 8px;
-  color: #f7f7f7;
+  color: @FOREGROUND@;
   font-weight: bold;
 }
 .hold-g1 { border-color: #facc15; }
@@ -42,22 +44,25 @@ label { color: #f2f2f2; }
 .hold-g4 { border-color: #e879f9; }
 .hold-g5 { border-color: #c084fc; }
 .summary-cell {
-  background-color: #242a32;
+  background-color: @INSET@;
   border-radius: 7px;
   padding: 11px;
 }
-.summary-heading { color: #aeb7c4; font-size: 12px; font-weight: bold; }
-.summary-value { color: #f4f6f8; }
-.future-context { color: #9dd7ff; font-weight: bold; }
+.summary-heading { color: @SECONDARY@; font-size: 12px; font-weight: bold; }
+.summary-value { color: @FOREGROUND@; }
+.future-context { color: @FOCUS@; font-weight: bold; }
 .health-footer { padding: 2px 4px; font-weight: bold; }
 .health-current { color: #8fd19e; }
 .health-partial { color: #ffd166; }
 .health-degraded { color: #f0b86e; }
 .health-stale, .health-offline { color: #ff7b7b; }
 .landing-controls {
-  background-color: #20242b;
-  border-top: 1px solid #3b4350;
+  background-color: @WINDOW@;
+  border-top: 1px solid @BORDER@;
   padding: 10px 14px 12px 14px;
+}
+button:focus, combobox:focus, entry:focus, spinbutton:focus {
+  border-color: @FOCUS@;
 }
 .section-title { font-weight: bold; }
 .status-calm { color: #8fd19e; font-weight: bold; }
@@ -66,6 +71,18 @@ label { color: #f2f2f2; }
 .status-error { color: #ff6b6b; font-weight: bold; }
 .status-fallback { color: #f0b86e; font-weight: bold; }
 """
+    replacements = {
+        b"@WINDOW@": appearance.window_background,
+        b"@CARD@": appearance.card_background,
+        b"@INSET@": appearance.inset_background,
+        b"@FOREGROUND@": appearance.foreground,
+        b"@SECONDARY@": appearance.secondary_foreground,
+        b"@BORDER@": appearance.border,
+        b"@FOCUS@": appearance.focus_accent,
+    }
+    for token, value in replacements.items():
+        template = template.replace(token, value.encode("ascii"))
+    return template
 
 
 _HOLD_CLASSES = (
@@ -89,12 +106,17 @@ _HEALTH_CLASSES = (
 class LandingPageView:
     """GTK card view for an already-resolved immutable landing-page state."""
 
-    def __init__(self, screen: Gdk.Screen | None = None) -> None:
+    def __init__(
+        self,
+        screen: Gdk.Screen | None = None,
+        appearance_state: AppearanceState | None = None,
+    ) -> None:
         self._screen = screen or Gdk.Screen.get_default()
         self._base_provider = Gtk.CssProvider()
-        self._base_provider.load_from_data(BASE_CSS)
         self._hero_provider = Gtk.CssProvider()
-        self._hero_css_key: str | None = None
+        self._hero_css_key: tuple[str, AppearanceState] | None = None
+        self._hero_primary_color: str | None = None
+        self._appearance_state: AppearanceState | None = None
         if self._screen is not None:
             Gtk.StyleContext.add_provider_for_screen(
                 self._screen,
@@ -136,7 +158,9 @@ class LandingPageView:
         self._build_official_card(content)
         self._build_health_footer(content)
         self._build_controls()
-        self._update_hero_treatment(None)
+        if appearance_state is None:
+            raise TypeError("LandingPageView requires AppearanceState")
+        self.set_appearance(appearance_state)
 
     @staticmethod
     def _label(text: str = "", *, style: str | None = None) -> Gtk.Label:
@@ -321,30 +345,73 @@ class LandingPageView:
         context.add_class(selected)
 
     @staticmethod
-    def _blend_with_neutral(color: str, neutral_ratio: float) -> str:
+    def _blend_with_neutral(
+        color: str,
+        neutral: str,
+        neutral_ratio: float,
+    ) -> str:
         source = tuple(int(color[index : index + 2], 16) for index in (1, 3, 5))
-        neutral = (21, 25, 34)
+        neutral_channels = tuple(
+            int(neutral[index : index + 2], 16) for index in (1, 3, 5)
+        )
         mixed = tuple(
             round(channel * (1.0 - neutral_ratio) + dark * neutral_ratio)
-            for channel, dark in zip(source, neutral)
+            for channel, dark in zip(source, neutral_channels)
         )
         return "#{:02x}{:02x}{:02x}".format(*mixed)
 
     def _update_hero_treatment(self, primary_color: str | None) -> None:
-        color = primary_color or "#59616d"
-        css_key = color.lower()
+        appearance = self._appearance_state
+        if appearance is None:
+            return
+        self._hero_primary_color = primary_color
+        color = primary_color or appearance.border
+        css_key = (color.lower(), appearance)
         if css_key == self._hero_css_key:
             return
         self._hero_css_key = css_key
-        first = self._blend_with_neutral(color, 0.68)
-        second = self._blend_with_neutral(color, 0.84)
+        if appearance.reduced_visual_effects:
+            flat = self._blend_with_neutral(
+                color,
+                appearance.hero_neutral,
+                appearance.hero_flat_blend_ratio,
+            )
+            surface = f"background-color: {flat}; background-image: none;"
+        else:
+            first = self._blend_with_neutral(
+                color,
+                appearance.hero_neutral,
+                appearance.hero_blend_ratio_start,
+            )
+            second = self._blend_with_neutral(
+                color,
+                appearance.hero_neutral,
+                appearance.hero_blend_ratio_end,
+            )
+            surface = f"background-image: linear-gradient(135deg, {first}, {second});"
         css = (
             "#landing-hero-card {"
-            f"background-image: linear-gradient(135deg, {first}, {second});"
+            f"{surface}"
             f"border-left: 5px solid {color};"
             "}"
         )
         self._hero_provider.load_from_data(css.encode("ascii"))
+
+    @property
+    def appearance_state(self) -> AppearanceState:
+        if self._appearance_state is None:
+            raise RuntimeError("appearance state has not been initialized")
+        return self._appearance_state
+
+    def set_appearance(self, appearance_state: AppearanceState) -> None:
+        if not isinstance(appearance_state, AppearanceState):
+            raise TypeError("LandingPageView.set_appearance requires AppearanceState")
+        if appearance_state == self._appearance_state:
+            return
+        self._appearance_state = appearance_state
+        self._base_provider.load_from_data(_base_css(appearance_state))
+        self._hero_css_key = None
+        self._update_hero_treatment(self._hero_primary_color)
 
     def render(self, state: LandingPageState) -> None:
         if not isinstance(state, LandingPageState):
