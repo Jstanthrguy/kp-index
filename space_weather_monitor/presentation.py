@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Iterable
 
 from .models import KpObservation, SpaceWeatherSnapshot
 from .util import human_age, utc_now
@@ -29,18 +29,28 @@ def observation_is_stale(observation: KpObservation, config: dict[str, Any], now
 def classify_data_health(
     snapshot: SpaceWeatherSnapshot,
     config: dict[str, Any],
-    now: datetime | None = None,
-    output_failures: list[str] | None = None,
+    *,
+    last_check_completed_at_utc: datetime,
+    now: datetime,
+    output_failures: Iterable[str] = (),
 ) -> DataHealth:
     """Classify source health without mixing it with refresh activity."""
-    now = now or utc_now()
-    output_failures = output_failures or []
-    checked_age = human_age((now - snapshot.fetched_at_utc).total_seconds())
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    if (
+        last_check_completed_at_utc.tzinfo is None
+        or last_check_completed_at_utc.utcoffset() is None
+    ):
+        raise ValueError("last_check_completed_at_utc must be timezone-aware")
+    failures = tuple(output_failures)
+    checked_age = human_age(
+        (now - last_check_completed_at_utc).total_seconds()
+    )
 
     detail_lines: list[str] = []
     detail_lines.extend(f"{name}: {error}" for name, error in sorted(snapshot.errors.items()))
     detail_lines.extend(f"{name}: {warning}" for name, warning in sorted(snapshot.warnings.items()))
-    detail_lines.extend(f"output: {failure}" for failure in sorted(set(output_failures)))
+    detail_lines.extend(f"output: {failure}" for failure in sorted(set(failures)))
     tooltip = "\n".join(detail_lines) if detail_lines else None
 
     if snapshot.kp is None:
@@ -58,7 +68,7 @@ def classify_data_health(
         suffix = f"{unavailable_count} source{'s' if unavailable_count != 1 else ''} unavailable"
         return DataHealth("PARTIAL", f"PARTIAL · {suffix} · checked {checked_age} ago", tooltip)
 
-    if snapshot.warnings or output_failures:
+    if snapshot.warnings or failures:
         return DataHealth("DEGRADED", f"DEGRADED · checked {checked_age} ago", tooltip)
 
     return DataHealth("CURRENT", f"CURRENT · checked {checked_age} ago", tooltip)

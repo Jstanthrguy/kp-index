@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from space_weather_monitor.config import DEFAULT_CONFIG
 from space_weather_monitor.models import KpObservation, SpaceWeatherSnapshot
@@ -31,8 +31,17 @@ class PresentationTests(unittest.TestCase):
     def setUp(self):
         self.config = deepcopy(DEFAULT_CONFIG)
 
+    def classify(self, snapshot, *, now=NOW, completed=NOW, output_failures=()):
+        return classify_data_health(
+            snapshot,
+            self.config,
+            last_check_completed_at_utc=completed,
+            now=now,
+            output_failures=output_failures,
+        )
+
     def test_current_status_is_stable_and_not_refresh_activity(self):
-        health = classify_data_health(authoritative_snapshot(), self.config, now=NOW)
+        health = self.classify(authoritative_snapshot())
         self.assertEqual(health.code, "CURRENT")
         self.assertIn("CURRENT", health.text)
         self.assertNotIn("Updating", health.text)
@@ -40,7 +49,7 @@ class PresentationTests(unittest.TestCase):
     def test_optional_source_failure_is_partial(self):
         snapshot = authoritative_snapshot()
         snapshot.errors["outlook"] = "simulated failure"
-        health = classify_data_health(snapshot, self.config, now=NOW)
+        health = self.classify(snapshot)
         self.assertEqual(health.code, "PARTIAL")
         self.assertIn("1 source unavailable", health.text)
 
@@ -54,21 +63,64 @@ class PresentationTests(unittest.TestCase):
             source_kind="minute_only",
             source_label="test provisional",
         )
-        health = classify_data_health(snapshot, self.config, now=NOW)
+        health = self.classify(snapshot)
         self.assertEqual(health.code, "DEGRADED")
         self.assertIn("provisional Kp only", health.text)
 
     def test_no_operational_kp_is_offline(self):
         snapshot = SpaceWeatherSnapshot(fetched_at_utc=NOW)
         snapshot.errors["kp"] = "no usable authority"
-        health = classify_data_health(snapshot, self.config, now=NOW)
+        health = self.classify(snapshot)
         self.assertEqual(health.code, "OFFLINE")
 
     def test_output_failure_is_degraded_without_overwriting_source_detail(self):
         snapshot = authoritative_snapshot()
-        health = classify_data_health(snapshot, self.config, now=NOW, output_failures=["speech failed"])
+        health = self.classify(snapshot, output_failures=["speech failed"])
         self.assertEqual(health.code, "DEGRADED")
         self.assertIn("speech failed", health.tooltip or "")
+
+    def test_checked_age_uses_completion_not_acquisition_start(self):
+        snapshot = authoritative_snapshot()
+        snapshot.fetched_at_utc = NOW - timedelta(minutes=15)
+
+        health = self.classify(
+            snapshot,
+            completed=NOW - timedelta(seconds=12),
+        )
+
+        self.assertIn("checked 12s ago", health.text)
+        self.assertNotIn("15m", health.text)
+
+    def test_checked_age_advances_across_formatter_boundaries(self):
+        snapshot = authoritative_snapshot()
+        for elapsed, expected in (
+            (59, "59s"),
+            (60, "1m"),
+            (3600, "1h 0m"),
+            (3660, "1h 1m"),
+        ):
+            with self.subTest(elapsed=elapsed):
+                health = self.classify(
+                    snapshot,
+                    now=NOW + timedelta(seconds=elapsed),
+                )
+                self.assertIn(f"checked {expected} ago", health.text)
+
+    def test_negative_checked_age_is_clamped_to_zero(self):
+        health = self.classify(
+            authoritative_snapshot(),
+            completed=NOW + timedelta(seconds=30),
+        )
+
+        self.assertIn("checked 0s ago", health.text)
+        self.assertNotIn("checked -", health.text)
+
+    def test_completion_time_must_be_timezone_aware(self):
+        with self.assertRaisesRegex(ValueError, "last_check_completed_at_utc"):
+            self.classify(
+                authoritative_snapshot(),
+                completed=NOW.replace(tzinfo=None),
+            )
 
 
 if __name__ == "__main__":

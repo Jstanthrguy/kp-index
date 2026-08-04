@@ -82,10 +82,18 @@ class LandingPagePresentationTests(unittest.TestCase):
     def setUp(self):
         self.config = deepcopy(DEFAULT_CONFIG)
 
-    def build(self, snapshot, *, now=NOW, output_failures=()):
+    def build(
+        self,
+        snapshot,
+        *,
+        now=NOW,
+        completed=NOW,
+        output_failures=(),
+    ):
         return build_landing_page_state(
             snapshot,
             self.config,
+            last_check_completed_at_utc=completed,
             now=now,
             local_tz=LOCAL,
             output_failures=output_failures,
@@ -531,6 +539,26 @@ class LandingPagePresentationTests(unittest.TestCase):
         self.assertTrue(at_now.current_watch.available)
         self.assertFalse(later.current_watch.available)
 
+    def test_checked_age_and_observation_age_use_separate_authorities(self):
+        snapshot = snapshot_with_primary(2.0)
+        snapshot.fetched_at_utc = NOW - timedelta(hours=2)
+        snapshot.minute_kp = observation(
+            2.0,
+            source_kind="minute_estimate",
+            time_utc=NOW - timedelta(minutes=8),
+            period_hours=None,
+        )
+
+        state = self.build(
+            snapshot,
+            now=NOW + timedelta(seconds=12),
+            completed=NOW,
+        )
+
+        self.assertIn("checked 12s ago", state.data_health.text)
+        self.assertEqual(timedelta(minutes=8, seconds=12), state.developing_minute.age)
+        self.assertEqual("8m old", state.developing_minute.age_text)
+
     def test_builder_does_not_mutate_snapshot_or_config(self):
         snapshot = snapshot_with_primary(3.0)
         snapshot.minute_kp = observation(
@@ -598,7 +626,18 @@ class LandingPagePresentationTests(unittest.TestCase):
             build_landing_page_state(
                 snapshot_with_primary(2.0),
                 self.config,
+                last_check_completed_at_utc=NOW,
                 now=NOW.replace(tzinfo=None),
+                local_tz=LOCAL,
+            )
+
+    def test_completion_time_must_be_timezone_aware(self):
+        with self.assertRaisesRegex(ValueError, "last_check_completed_at_utc"):
+            build_landing_page_state(
+                snapshot_with_primary(2.0),
+                self.config,
+                last_check_completed_at_utc=NOW.replace(tzinfo=None),
+                now=NOW,
                 local_tz=LOCAL,
             )
 

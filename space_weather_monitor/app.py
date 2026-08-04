@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import signal
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import gi
@@ -500,10 +500,13 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.engine = AlertEngine(self.config, self.state)
         self.notifier = Notifier(self.config, self.state)
         self.snapshot: SpaceWeatherSnapshot | None = None
+        self.last_check_completed_at_utc: datetime | None = None
+        self._retained_output_failures: tuple[str, ...] = ()
         self._poll_in_progress = False
         self._manual_refresh_in_progress = False
         self._closing = False
         self._timer_id: int | None = None
+        self._status_timer_id: int | None = None
         self._initial_refresh_id: int | None = None
         self._poll_thread: threading.Thread | None = None
         self._start_monitoring = bool(start_monitoring)
@@ -514,6 +517,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._build_ui()
         if self._start_monitoring:
             self._schedule_timer()
+            self._schedule_status_timer()
             self._initial_refresh_id = GLib.idle_add(self._initial_refresh)
 
     def _build_ui(self) -> None:
@@ -550,6 +554,14 @@ class MonitorWindow(Gtk.ApplicationWindow):
                 self._poll_timer_tick,
             )
 
+    def _schedule_status_timer(self) -> None:
+        if self._closing or self._status_timer_id is not None:
+            return
+        self._status_timer_id = GLib.timeout_add_seconds(
+            1,
+            self._status_timer_tick,
+        )
+
     def _remove_source(self, attribute: str) -> None:
         source_id = getattr(self, attribute)
         if source_id is not None:
@@ -572,6 +584,17 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self._timer_id = None
             return False
         self.refresh()
+        return True
+
+    def _status_timer_tick(self) -> bool:
+        if self._closing:
+            self._status_timer_id = None
+            return False
+        if (
+            self.snapshot is not None
+            and self.last_check_completed_at_utc is not None
+        ):
+            self._render(self.snapshot, self._retained_output_failures)
         return True
 
     def _manual_refresh(self, *_args) -> None:
@@ -603,6 +626,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def _apply_snapshot(self, snapshot: SpaceWeatherSnapshot) -> bool:
         if self._closing:
             return False
+        self.last_check_completed_at_utc = utc_now()
         self._poll_in_progress = False
         if self._manual_refresh_in_progress:
             self.landing_page_view.set_refresh_in_progress(False)
@@ -612,22 +636,30 @@ class MonitorWindow(Gtk.ApplicationWindow):
         failures: list[str] = []
         for event in events:
             failures.extend(self.notifier.deliver(event))
+        self._retained_output_failures = tuple(failures)
         save_state(self.state)
-        self._render(snapshot, failures)
+        self._render(snapshot, self._retained_output_failures)
+        self._update_mute_button()
         return False
 
-    def _render(self, snapshot: SpaceWeatherSnapshot, failures: list[str]) -> None:
+    def _render(
+        self,
+        snapshot: SpaceWeatherSnapshot,
+        failures: tuple[str, ...],
+    ) -> None:
+        if self.last_check_completed_at_utc is None:
+            return
         render_now = utc_now()
         local_tz = render_now.astimezone().tzinfo
         page_state = build_landing_page_state(
             snapshot,
             self.config,
+            last_check_completed_at_utc=self.last_check_completed_at_utc,
             now=render_now,
             local_tz=local_tz,
             output_failures=failures,
         )
         self.landing_page_view.render(page_state)
-        self._update_mute_button()
 
     def _on_delete_event(self, *_args) -> bool:
         self.request_shutdown()
@@ -645,6 +677,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._closing = True
         self._remove_source("_initial_refresh_id")
         self._remove_source("_timer_id")
+        self._remove_source("_status_timer_id")
         self._manual_refresh_in_progress = False
         try:
             save_state(self.state)
@@ -712,7 +745,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
         if self._start_monitoring:
             self._schedule_timer()
         if self.snapshot is not None:
-            self._render(self.snapshot, [])
+            self._render(self.snapshot, self._retained_output_failures)
+            self._update_mute_button()
 
     def _toggle_mute(self, *_args) -> None:
         now = utc_now()

@@ -596,6 +596,7 @@ def build_landing_page_state(
     snapshot: SpaceWeatherSnapshot,
     config: Mapping[str, Any],
     *,
+    last_check_completed_at_utc: datetime,
     now: datetime,
     local_tz: tzinfo | None = None,
     output_failures: Iterable[str] = (),
@@ -603,6 +604,11 @@ def build_landing_page_state(
     """Resolve immutable landing-page presentation state without side effects."""
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
+    if (
+        last_check_completed_at_utc.tzinfo is None
+        or last_check_completed_at_utc.utcoffset() is None
+    ):
+        raise ValueError("last_check_completed_at_utc must be timezone-aware")
     display_tz = local_tz or now.tzinfo
     failures = tuple(output_failures)
 
@@ -610,8 +616,9 @@ def build_landing_page_state(
     health = classify_data_health(
         snapshot,
         config,
+        last_check_completed_at_utc=last_check_completed_at_utc,
         now=now,
-        output_failures=list(failures),
+        output_failures=failures,
     )
     return LandingPageState(
         hero=hero,

@@ -31,6 +31,12 @@ class LifecycleContractTests(unittest.TestCase):
         self.assertIn("self._poll_timer_tick", self.source)
         self.assertIn('self._remove_source("_timer_id")', self.source)
 
+    def test_status_timer_uses_separate_one_second_callback(self) -> None:
+        self.assertIn("def _schedule_status_timer", self.source)
+        self.assertIn("self._status_timer_tick", self.source)
+        self.assertIn("self._status_timer_id", self.source)
+        self.assertIn("GLib.timeout_add_seconds(\n            1,", self.source)
+
     def test_window_close_has_explicit_shutdown_path(self) -> None:
         self.assertIn('self.connect("delete-event", self._on_delete_event)', self.source)
         self.assertIn('self.connect("destroy", self._on_destroy)', self.source)
@@ -43,6 +49,7 @@ class LifecycleContractTests(unittest.TestCase):
         block = self.source[prepare_start:request_start]
         self.assertIn('self._remove_source("_initial_refresh_id")', block)
         self.assertIn('self._remove_source("_timer_id")', block)
+        self.assertIn('self._remove_source("_status_timer_id")', block)
 
     def test_ctrl_q_and_unix_signals_share_quit_path(self) -> None:
         self.assertIn('self.set_accels_for_action("app.quit", ["<Primary>q"])', self.source)

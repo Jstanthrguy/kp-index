@@ -472,15 +472,15 @@ class AppearanceIntegrationContractTests(unittest.TestCase):
 
     def test_lane_a_source_and_tests_are_byte_identical(self) -> None:
         expected = {
-            LANE_A_PATH: "2a80ea216600c7585055ab5fd5ee50ae46614df9dc84d06de8680af8e8cebf91",
-            LANE_A_TEST_PATH: "5e3bcdc1f3fca4aa0cb78477e9ef1a4b9becd96d1632c042d85079a8f4e0f28b",
+            LANE_A_PATH: "41e2fd1f23d812d8486ca82137ef23a7f22f4802f5ce866de69e3c0c8a39588d",
+            LANE_A_TEST_PATH: "d3a681a7a094d5b3995369d407dc48a11d0149170199ccac93a4e3f827db2c10",
         }
         for path, digest in expected.items():
             self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest(), path)
 
     def test_lane_b_focused_test_is_byte_identical(self) -> None:
         self.assertEqual(
-            "dd2755f27059af07a964c9e84265bd8e6b0e6abce7a99d2273e14a8033dd3003",
+            "699fa6f8b7bf834db30b1c2c225679ea0d64d580d7426530d963b03c47207638",
             hashlib.sha256(LANE_B_TEST_PATH.read_bytes()).hexdigest(),
         )
 

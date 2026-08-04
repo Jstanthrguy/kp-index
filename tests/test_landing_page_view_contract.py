@@ -63,7 +63,7 @@ class LandingPageViewContractTests(unittest.TestCase):
         self.assertIn("from .landing_page import build_landing_page_state", self.app_source)
         self.assertIn("from .landing_page_view import LandingPageView", self.app_source)
 
-    def test_app_calls_builder_with_explicit_render_time_timezone_and_failures(self) -> None:
+    def test_app_calls_builder_with_explicit_checked_time_render_time_timezone_and_failures(self) -> None:
         calls = [
             node
             for node in ast.walk(self.app_render)
@@ -71,7 +71,23 @@ class LandingPageViewContractTests(unittest.TestCase):
         ]
         self.assertEqual(1, len(calls))
         keywords = {keyword.arg: keyword.value for keyword in calls[0].keywords}
-        self.assertEqual({"now", "local_tz", "output_failures"}, set(keywords))
+        self.assertEqual(
+            {
+                "last_check_completed_at_utc",
+                "now",
+                "local_tz",
+                "output_failures",
+            },
+            set(keywords),
+        )
+        self.assertIsInstance(
+            keywords["last_check_completed_at_utc"],
+            ast.Attribute,
+        )
+        self.assertEqual(
+            "last_check_completed_at_utc",
+            keywords["last_check_completed_at_utc"].attr,
+        )
         self.assertIsInstance(keywords["now"], ast.Name)
         self.assertEqual("render_now", keywords["now"].id)
         self.assertIsInstance(keywords["local_tz"], ast.Name)
@@ -274,8 +290,10 @@ class LandingPageViewContractTests(unittest.TestCase):
         }
         required = {
             "_schedule_timer",
+            "_schedule_status_timer",
             "_initial_refresh",
             "_poll_timer_tick",
+            "_status_timer_tick",
             "refresh",
             "_poll_worker",
             "_apply_snapshot",
@@ -285,23 +303,63 @@ class LandingPageViewContractTests(unittest.TestCase):
         self.assertTrue(required.issubset(monitor_methods))
         self.assertTrue(required.isdisjoint(view_methods))
 
+    def test_status_timer_is_monitor_owned_duplicate_safe_and_one_second(self) -> None:
+        schedule = method_node(self.monitor, "_schedule_status_timer")
+        source = ast.get_source_segment(self.app_source, schedule) or ""
+        self.assertIn("self._status_timer_id is not None", source)
+        self.assertIn("GLib.timeout_add_seconds", source)
+        self.assertIn("1,", source)
+        self.assertIn("self._status_timer_tick", source)
+
+    def test_status_tick_uses_only_accepted_presentation_authorities(self) -> None:
+        callback = method_node(self.monitor, "_status_timer_tick")
+        source = ast.get_source_segment(self.app_source, callback) or ""
+        self.assertIn("self.snapshot is not None", source)
+        self.assertIn("self.last_check_completed_at_utc is not None", source)
+        self.assertIn(
+            "self._render(self.snapshot, self._retained_output_failures)",
+            source,
+        )
+        for forbidden in (
+            "refresh(",
+            "fetch_snapshot",
+            "engine.update",
+            "notifier.deliver",
+            "save_state",
+            "save_config",
+            "Gtk.",
+            "Thread",
+        ):
+            self.assertNotIn(forbidden, source)
+
     def test_snapshot_alert_output_save_and_render_order_is_preserved(self) -> None:
         apply_snapshot = method_node(self.monitor, "_apply_snapshot")
         source = ast.get_source_segment(self.app_source, apply_snapshot) or ""
         ordered = (
+            "self.last_check_completed_at_utc = utc_now()",
             "self.snapshot = snapshot",
             "events = self.engine.update(snapshot)",
             "self.notifier.deliver(event)",
             "save_state(self.state)",
-            "self._render(snapshot, failures)",
+            "self._render(snapshot, self._retained_output_failures)",
         )
         positions = [source.index(fragment) for fragment in ordered]
         self.assertEqual(sorted(positions), positions)
 
+    def test_settings_rerender_preserves_checked_time_and_output_failures(self) -> None:
+        apply_settings = method_node(self.monitor, "_apply_settings")
+        source = ast.get_source_segment(self.app_source, apply_settings) or ""
+        self.assertIn(
+            "self._render(self.snapshot, self._retained_output_failures)",
+            source,
+        )
+        self.assertNotIn("last_check_completed_at_utc =", source)
+        self.assertNotIn("_retained_output_failures =", source)
+
     def test_accepted_lane_a_source_and_tests_are_byte_identical(self) -> None:
         expected = {
-            LANE_A_PATH: "2a80ea216600c7585055ab5fd5ee50ae46614df9dc84d06de8680af8e8cebf91",
-            LANE_A_TEST_PATH: "5e3bcdc1f3fca4aa0cb78477e9ef1a4b9becd96d1632c042d85079a8f4e0f28b",
+            LANE_A_PATH: "41e2fd1f23d812d8486ca82137ef23a7f22f4802f5ce866de69e3c0c8a39588d",
+            LANE_A_TEST_PATH: "d3a681a7a094d5b3995369d407dc48a11d0149170199ccac93a4e3f827db2c10",
         }
         for path, digest in expected.items():
             self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest(), path)
