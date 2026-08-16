@@ -54,6 +54,7 @@ def application_window(*, accepted_at: datetime | None = None) -> SimpleNamespac
         _retained_output_failures=(),
         _poll_in_progress=True,
         _manual_refresh_in_progress=False,
+        _monitoring_paused=False,
         snapshot=None,
         engine=SimpleNamespace(update=Mock(return_value=[]), config=None),
         notifier=SimpleNamespace(deliver=Mock(return_value=[]), config=None),
@@ -67,6 +68,11 @@ def application_window(*, accepted_at: datetime | None = None) -> SimpleNamespac
         _poll_worker=Mock(),
         set_keep_above=Mock(),
         _update_mute_button=Mock(),
+        _panel=SimpleNamespace(
+            update=Mock(),
+            set_paused=Mock(),
+            close=Mock(),
+        ),
     )
     window._render = MethodType(MonitorWindow._render, window)
     return window
@@ -164,8 +170,54 @@ class RefreshEntryPathTests(unittest.TestCase):
             window.landing_page_view.set_refresh_in_progress.call_args_list,
         )
 
+    def test_manual_refresh_while_paused_accepts_without_resuming(self) -> None:
+        previous = NOW - timedelta(minutes=5)
+        window = application_window(accepted_at=previous)
+        window._monitoring_paused = True
+        window._poll_in_progress = False
+        window.refresh = Mock(wraps=MethodType(MonitorWindow.refresh, window))
+        worker = Mock()
+
+        with patch(
+            "space_weather_monitor.app.threading.Thread",
+            return_value=worker,
+        ):
+            MonitorWindow._manual_refresh(window)
+
+        worker.start.assert_called_once_with()
+        self.assertTrue(window._monitoring_paused)
+        window._schedule_timer.assert_not_called()
+        self.assertEqual(previous, window.last_check_completed_at_utc)
+
+        with (
+            patch("space_weather_monitor.app.utc_now", return_value=NOW),
+            patch("space_weather_monitor.app.save_state"),
+        ):
+            MonitorWindow._apply_snapshot(window, snapshot())
+
+        self.assertEqual(NOW, window.last_check_completed_at_utc)
+        self.assertTrue(window._monitoring_paused)
+        window._schedule_timer.assert_not_called()
+
 
 class AcceptedCompletionTests(unittest.TestCase):
+    def test_in_flight_result_remains_acceptable_after_pause(self) -> None:
+        previous = NOW - timedelta(minutes=5)
+        window = application_window(accepted_at=previous)
+        window._monitoring_paused = True
+        window._poll_in_progress = True
+
+        with (
+            patch("space_weather_monitor.app.utc_now", return_value=NOW),
+            patch("space_weather_monitor.app.save_state"),
+        ):
+            MonitorWindow._apply_snapshot(window, snapshot())
+
+        self.assertEqual(NOW, window.last_check_completed_at_utc)
+        self.assertFalse(window._poll_in_progress)
+        self.assertTrue(window._monitoring_paused)
+        window.engine.update.assert_called_once_with(window.snapshot)
+
     def test_delayed_fetch_displays_zero_age_when_accepted(self) -> None:
         window = application_window()
         result = snapshot(fetched_at=NOW - timedelta(minutes=15))
@@ -316,6 +368,7 @@ class StatusTimerTests(unittest.TestCase):
             _remove_source=Mock(),
             _manual_refresh_in_progress=True,
             state={},
+            _panel=SimpleNamespace(close=Mock()),
         )
 
         with patch("space_weather_monitor.app.save_state"):
@@ -386,6 +439,45 @@ class SettingsAndOwnershipTests(unittest.TestCase):
         )
         window._update_mute_button.assert_called_once_with()
         save_config.assert_called_once_with(updated)
+
+    def test_autostart_sync_failure_prevents_false_settings_success(self) -> None:
+        previous = NOW - timedelta(minutes=5)
+        window = application_window(accepted_at=previous)
+        window.snapshot = snapshot()
+        window._retained_output_failures = ("speech failed",)
+        updated = deepcopy(DEFAULT_CONFIG)
+        updated["autostart_enabled"] = True
+
+        with (
+            patch(
+                "space_weather_monitor.app.synchronize_autostart",
+                side_effect=OSError("foreign conflict"),
+            ),
+            patch("space_weather_monitor.app.save_config") as save_config,
+            self.assertRaisesRegex(OSError, "foreign conflict"),
+        ):
+            MonitorWindow._apply_settings(window, updated)
+
+        save_config.assert_not_called()
+        self.assertEqual(previous, window.last_check_completed_at_utc)
+        self.assertEqual(("speech failed",), window._retained_output_failures)
+
+    def test_config_save_failure_rolls_back_autostart_transition(self) -> None:
+        window = application_window(accepted_at=NOW - timedelta(minutes=5))
+        updated = deepcopy(DEFAULT_CONFIG)
+        updated["autostart_enabled"] = True
+
+        with (
+            patch("space_weather_monitor.app.synchronize_autostart") as sync,
+            patch(
+                "space_weather_monitor.app.save_config",
+                side_effect=OSError("config write failed"),
+            ),
+            self.assertRaisesRegex(OSError, "config write failed"),
+        ):
+            MonitorWindow._apply_settings(window, updated)
+
+        self.assertEqual([call(True), call(False)], sync.call_args_list)
 
     def test_timer_and_lifecycle_stay_in_monitor_window(self) -> None:
         app_source = APP_PATH.read_text(encoding="utf-8")

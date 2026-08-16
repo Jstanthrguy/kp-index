@@ -3,6 +3,10 @@ from __future__ import annotations
 import ast
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+
+from space_weather_monitor.app import Gdk, MonitorWindow, SpaceWeatherApplication
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,9 +41,10 @@ class LifecycleContractTests(unittest.TestCase):
         self.assertIn("self._status_timer_id", self.source)
         self.assertIn("GLib.timeout_add_seconds(\n            1,", self.source)
 
-    def test_window_close_has_explicit_shutdown_path(self) -> None:
+    def test_window_close_and_explicit_quit_have_distinct_paths(self) -> None:
         self.assertIn('self.connect("delete-event", self._on_delete_event)', self.source)
         self.assertIn('self.connect("destroy", self._on_destroy)', self.source)
+        self.assertIn("self.hide_to_panel()", self.source)
         self.assertIn("def request_shutdown", self.source)
         self.assertIn("application.quit()", self.source)
 
@@ -60,6 +65,205 @@ class LifecycleContractTests(unittest.TestCase):
     def test_host_shutdown_smoke_test_is_available(self) -> None:
         self.assertIn('"--shutdown-smoke-test"', self.main_source)
         self.assertIn("SHUTDOWN_SMOKE_TEST=PASS", self.source)
+
+
+class PanelResidencyLifecycleTests(unittest.TestCase):
+    def test_close_hides_without_mutating_runtime_authorities(self) -> None:
+        timestamp = object()
+        snapshot = object()
+        window = SimpleNamespace(
+            _closing=False,
+            _panel=SimpleNamespace(is_usable=Mock(return_value=True)),
+            hide=Mock(),
+            request_shutdown=Mock(),
+            _timer_id=12,
+            _status_timer_id=13,
+            last_check_completed_at_utc=timestamp,
+            snapshot=snapshot,
+        )
+        window.hide_to_panel = lambda: MonitorWindow.hide_to_panel(window)
+
+        self.assertTrue(MonitorWindow._on_delete_event(window))
+
+        window.hide.assert_called_once_with()
+        window.request_shutdown.assert_not_called()
+        self.assertFalse(window._closing)
+        self.assertEqual(12, window._timer_id)
+        self.assertEqual(13, window._status_timer_id)
+        self.assertIs(timestamp, window.last_check_completed_at_utc)
+        self.assertIs(snapshot, window.snapshot)
+
+    def test_unusable_panel_close_uses_reachable_terminal_fallback(self) -> None:
+        window = SimpleNamespace(
+            _closing=False,
+            _panel=SimpleNamespace(is_usable=Mock(return_value=False)),
+            hide=Mock(),
+            request_shutdown=Mock(),
+        )
+        window.hide_to_panel = lambda: MonitorWindow.hide_to_panel(window)
+
+        self.assertTrue(MonitorWindow._on_delete_event(window))
+
+        window.hide.assert_not_called()
+        window.request_shutdown.assert_called_once_with()
+
+    def test_restore_operates_on_existing_window(self) -> None:
+        window = SimpleNamespace(
+            _closing=False,
+            show_all=Mock(),
+            deiconify=Mock(),
+            present=Mock(),
+        )
+
+        MonitorWindow.present_existing(window)
+
+        window.show_all.assert_called_once_with()
+        window.deiconify.assert_called_once_with()
+        window.present.assert_called_once_with()
+
+    def test_minimize_hides_to_usable_panel_without_shutdown(self) -> None:
+        timestamp = object()
+        window = SimpleNamespace(
+            _panel=SimpleNamespace(is_usable=Mock(return_value=True)),
+            hide=Mock(),
+            _closing=False,
+            _timer_id=12,
+            _status_timer_id=13,
+            last_check_completed_at_utc=timestamp,
+        )
+        event = SimpleNamespace(
+            changed_mask=Gdk.WindowState.ICONIFIED,
+            new_window_state=Gdk.WindowState.ICONIFIED,
+        )
+
+        handled = MonitorWindow._on_window_state_event(window, None, event)
+
+        self.assertTrue(handled)
+        window.hide.assert_called_once_with()
+        self.assertFalse(window._closing)
+        self.assertEqual(12, window._timer_id)
+        self.assertEqual(13, window._status_timer_id)
+        self.assertIs(timestamp, window.last_check_completed_at_utc)
+
+    def test_pause_stops_only_automatic_acquisition_sources(self) -> None:
+        timestamp = object()
+        snapshot = object()
+        window = SimpleNamespace(
+            _closing=False,
+            _monitoring_paused=False,
+            _remove_source=Mock(),
+            _panel=SimpleNamespace(set_paused=Mock()),
+            _status_timer_id=21,
+            last_check_completed_at_utc=timestamp,
+            snapshot=snapshot,
+        )
+
+        MonitorWindow.pause_monitoring(window)
+
+        self.assertTrue(window._monitoring_paused)
+        self.assertEqual(
+            [call("_initial_refresh_id"), call("_timer_id")],
+            window._remove_source.call_args_list,
+        )
+        self.assertEqual(21, window._status_timer_id)
+        self.assertIs(timestamp, window.last_check_completed_at_utc)
+        self.assertIs(snapshot, window.snapshot)
+        window._panel.set_paused.assert_called_once_with(True)
+
+    def test_resume_restores_one_timer_and_one_immediate_refresh(self) -> None:
+        timestamp = object()
+        window = SimpleNamespace(
+            _closing=False,
+            _monitoring_paused=True,
+            _start_monitoring=True,
+            _poll_in_progress=False,
+            _schedule_timer=Mock(),
+            _panel=SimpleNamespace(set_paused=Mock()),
+            refresh=Mock(),
+            last_check_completed_at_utc=timestamp,
+        )
+
+        MonitorWindow.resume_monitoring(window)
+        MonitorWindow.resume_monitoring(window)
+
+        self.assertFalse(window._monitoring_paused)
+        window._schedule_timer.assert_called_once_with()
+        window.refresh.assert_called_once_with()
+        self.assertIs(timestamp, window.last_check_completed_at_utc)
+
+    def test_resume_does_not_duplicate_in_flight_acquisition(self) -> None:
+        window = SimpleNamespace(
+            _closing=False,
+            _monitoring_paused=True,
+            _start_monitoring=True,
+            _poll_in_progress=True,
+            _schedule_timer=Mock(),
+            _panel=SimpleNamespace(set_paused=Mock()),
+            refresh=Mock(),
+        )
+
+        MonitorWindow.resume_monitoring(window)
+
+        window._schedule_timer.assert_called_once_with()
+        window.refresh.assert_not_called()
+
+    def test_repeated_periodic_scheduling_replaces_instead_of_duplicates(self) -> None:
+        window = SimpleNamespace(
+            _closing=False,
+            _monitoring_paused=False,
+            _timer_id=None,
+            config={"poll_interval_seconds": 60},
+            _remove_source=Mock(),
+            _poll_timer_tick=Mock(),
+        )
+        with patch(
+            "space_weather_monitor.app.GLib.timeout_add_seconds",
+            side_effect=(31, 32),
+        ) as add_timer:
+            MonitorWindow._schedule_timer(window)
+            MonitorWindow._schedule_timer(window)
+
+        self.assertEqual(2, add_timer.call_count)
+        self.assertEqual(
+            [call("_timer_id"), call("_timer_id")],
+            window._remove_source.call_args_list,
+        )
+        self.assertEqual(32, window._timer_id)
+
+    def test_start_hidden_falls_back_to_visible_when_panel_is_unusable(self) -> None:
+        application = SimpleNamespace(_initial_visibility_source_id=77)
+        window = SimpleNamespace(
+            _closing=False,
+            get_visible=Mock(return_value=False),
+            _panel=SimpleNamespace(is_usable=Mock(return_value=False)),
+            present_existing=Mock(),
+        )
+
+        continuation = SpaceWeatherApplication._finish_initial_visibility(
+            application,
+            window,
+        )
+
+        self.assertFalse(continuation)
+        self.assertIsNone(application._initial_visibility_source_id)
+        window.present_existing.assert_called_once_with()
+
+    def test_start_hidden_remains_hidden_only_with_usable_panel(self) -> None:
+        application = SimpleNamespace(_initial_visibility_source_id=77)
+        window = SimpleNamespace(
+            _closing=False,
+            get_visible=Mock(return_value=False),
+            _panel=SimpleNamespace(is_usable=Mock(return_value=True)),
+            present_existing=Mock(),
+        )
+
+        continuation = SpaceWeatherApplication._finish_initial_visibility(
+            application,
+            window,
+        )
+
+        self.assertFalse(continuation)
+        window.present_existing.assert_not_called()
 
 
 if __name__ == "__main__":

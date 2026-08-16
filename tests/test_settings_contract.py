@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from space_weather_monitor.config import DEFAULT_CONFIG, load_config, save_config
 
@@ -112,6 +113,55 @@ class SettingsContractTests(unittest.TestCase):
                     os.environ.pop("XDG_STATE_HOME", None)
                 else:
                     os.environ["XDG_STATE_HOME"] = old_state
+
+    def test_startup_settings_round_trip_independently(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.dict(
+                os.environ,
+                {"XDG_CONFIG_HOME": str(Path(temp_dir) / "config")},
+            ):
+                for autostart, hidden in (
+                    (False, False),
+                    (False, True),
+                    (True, False),
+                    (True, True),
+                ):
+                    with self.subTest(autostart=autostart, hidden=hidden):
+                        config = dict(DEFAULT_CONFIG)
+                        config["autostart_enabled"] = autostart
+                        config["start_hidden_in_panel"] = hidden
+                        save_config(config)
+                        loaded = load_config()
+                        self.assertIs(autostart, loaded["autostart_enabled"])
+                        self.assertIs(hidden, loaded["start_hidden_in_panel"])
+
+    def test_legacy_launch_minimized_migrates_only_without_new_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_root = Path(temp_dir) / "config"
+            path = config_root / "space-weather-monitor" / "config.json"
+            path.parent.mkdir(parents=True)
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_root)}):
+                path.write_text(
+                    json.dumps({"launch_minimized": True}),
+                    encoding="utf-8",
+                )
+                self.assertTrue(load_config()["start_hidden_in_panel"])
+
+                path.write_text(
+                    json.dumps(
+                        {
+                            "launch_minimized": True,
+                            "start_hidden_in_panel": False,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertFalse(load_config()["start_hidden_in_panel"])
+
+    def test_settings_source_uses_new_operator_terminology_only(self) -> None:
+        self.assertIn("Start Kp Index automatically when I log in", self.settings_source)
+        self.assertIn("Start hidden in panel", self.settings_source)
+        self.assertNotIn("Launch minimized", self.settings_source)
 
 
 if __name__ == "__main__":

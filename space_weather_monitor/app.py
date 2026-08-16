@@ -8,7 +8,8 @@ from typing import Any
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .alert_engine import AlertEngine
 from .appearance import (
@@ -19,12 +20,14 @@ from .appearance import (
     REDUCED_VISUAL_EFFECTS_KEY,
     build_appearance_state,
 )
+from .autostart import synchronize_autostart
 from .config import load_config, load_state, save_config, save_state
 from .landing_page import build_landing_page_state
 from .landing_page_view import LandingPageView
 from .models import GeomagneticOutlookDay, SpaceWeatherSnapshot
 from .noaa_client import NoaaClient, active_warning_max, forecast_max, observed_max
 from .notifiers import Notifier
+from .panel import PanelAdapter
 from .util import kp_to_g_level, parse_noaa_datetime, utc_now
 
 
@@ -124,7 +127,19 @@ class SettingsDialog(Gtk.Dialog):
         row = 0
         row = self._section(behavior_grid, row, "Window")
         row = self._check(behavior_grid, row, "Keep window above other windows", "always_on_top")
-        row = self._check(behavior_grid, row, "Launch minimized", "launch_minimized")
+        row = self._section(behavior_grid, row, "Startup")
+        row = self._check(
+            behavior_grid,
+            row,
+            "Start Kp Index automatically when I log in",
+            "autostart_enabled",
+        )
+        row = self._check(
+            behavior_grid,
+            row,
+            "Start hidden in panel",
+            "start_hidden_in_panel",
+        )
         row = self._section(behavior_grid, row, "Quiet hours")
         row = self._check(behavior_grid, row, "Enable quiet hours", "quiet_hours_enabled")
         row = self._text(behavior_grid, row, "Start (HH:MM)", "quiet_hours_start")
@@ -504,6 +519,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._retained_output_failures: tuple[str, ...] = ()
         self._poll_in_progress = False
         self._manual_refresh_in_progress = False
+        self._monitoring_paused = False
         self._closing = False
         self._timer_id: int | None = None
         self._status_timer_id: int | None = None
@@ -513,8 +529,15 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
         self.connect("delete-event", self._on_delete_event)
         self.connect("destroy", self._on_destroy)
+        self.connect("window-state-event", self._on_window_state_event)
         self.set_keep_above(bool(self.config.get("always_on_top", True)))
         self._build_ui()
+        self._panel = PanelAdapter(
+            on_open=self.present_existing,
+            on_toggle_pause=self._toggle_monitoring_pause,
+            on_check_now=self._manual_refresh,
+            on_quit=self._quit_from_panel,
+        )
         if self._start_monitoring:
             self._schedule_timer()
             self._schedule_status_timer()
@@ -542,13 +565,9 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self._test_speech,
         )
 
-        self.show_all()
-        if self.config.get("launch_minimized", False):
-            self.iconify()
-
     def _schedule_timer(self) -> None:
         self._remove_source("_timer_id")
-        if not self._closing:
+        if not self._closing and not self._monitoring_paused:
             self._timer_id = GLib.timeout_add_seconds(
                 int(self.config["poll_interval_seconds"]),
                 self._poll_timer_tick,
@@ -575,12 +594,12 @@ class MonitorWindow(Gtk.ApplicationWindow):
         # GLib idle callbacks repeat while they return True. The initial fetch must
         # be one-shot; using refresh() directly here caused an unbounded idle loop.
         self._initial_refresh_id = None
-        if not self._closing:
+        if not self._closing and not self._monitoring_paused:
             self.refresh()
         return False
 
     def _poll_timer_tick(self) -> bool:
-        if self._closing:
+        if self._closing or self._monitoring_paused:
             self._timer_id = None
             return False
         self.refresh()
@@ -601,7 +620,11 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.refresh(manual=True)
 
     def refresh(self, manual: bool = False) -> None:
-        if self._closing or self._poll_in_progress:
+        if (
+            self._closing
+            or self._poll_in_progress
+            or (self._monitoring_paused and not manual)
+        ):
             return
         self._poll_in_progress = True
         self._manual_refresh_in_progress = bool(manual)
@@ -660,10 +683,71 @@ class MonitorWindow(Gtk.ApplicationWindow):
             output_failures=failures,
         )
         self.landing_page_view.render(page_state)
+        self._panel.update(
+            kp_text=page_state.hero.value_text if page_state.hero.available else None,
+            primary_color=page_state.hero.primary_color,
+            health_text=page_state.data_health.text,
+            paused=self._monitoring_paused,
+        )
 
     def _on_delete_event(self, *_args) -> bool:
-        self.request_shutdown()
+        if not self.hide_to_panel():
+            self.request_shutdown()
         return True
+
+    def _on_window_state_event(self, _window, event) -> bool:
+        if (
+            event.changed_mask & Gdk.WindowState.ICONIFIED
+            and event.new_window_state & Gdk.WindowState.ICONIFIED
+            and self._panel.is_usable()
+        ):
+            self.hide()
+            return True
+        return False
+
+    def hide_to_panel(self) -> bool:
+        if self._closing or not self._panel.is_usable():
+            return False
+        self.hide()
+        return True
+
+    def present_existing(self) -> None:
+        if self._closing:
+            return
+        self.show_all()
+        self.deiconify()
+        self.present()
+
+    def _quit_from_panel(self) -> None:
+        application = self.get_application()
+        if application is not None and hasattr(application, "request_quit"):
+            application.request_quit()
+        else:
+            self.request_shutdown()
+
+    def _toggle_monitoring_pause(self) -> None:
+        if self._monitoring_paused:
+            self.resume_monitoring()
+        else:
+            self.pause_monitoring()
+
+    def pause_monitoring(self) -> None:
+        if self._closing or self._monitoring_paused:
+            return
+        self._monitoring_paused = True
+        self._remove_source("_initial_refresh_id")
+        self._remove_source("_timer_id")
+        self._panel.set_paused(True)
+
+    def resume_monitoring(self) -> None:
+        if self._closing or not self._monitoring_paused:
+            return
+        self._monitoring_paused = False
+        if self._start_monitoring:
+            self._schedule_timer()
+        self._panel.set_paused(False)
+        if not self._poll_in_progress:
+            self.refresh()
 
     def _on_destroy(self, *_args) -> None:
         application = self.get_application()
@@ -679,6 +763,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._remove_source("_timer_id")
         self._remove_source("_status_timer_id")
         self._manual_refresh_in_progress = False
+        self._panel.close()
         try:
             save_state(self.state)
         except OSError:
@@ -734,7 +819,23 @@ class MonitorWindow(Gtk.ApplicationWindow):
         dialog.destroy()
 
     def _apply_settings(self, updated: dict[str, Any]) -> None:
-        save_config(updated)
+        previous_autostart = bool(self.config.get("autostart_enabled", False))
+        requested_autostart = bool(updated.get("autostart_enabled", False))
+        autostart_changed = requested_autostart != previous_autostart
+        if autostart_changed:
+            synchronize_autostart(requested_autostart)
+        try:
+            save_config(updated)
+        except OSError as exc:
+            if autostart_changed:
+                try:
+                    synchronize_autostart(previous_autostart)
+                except OSError as rollback_exc:
+                    raise OSError(
+                        f"Settings were not saved ({exc}); login-startup rollback "
+                        f"also failed ({rollback_exc})."
+                    ) from exc
+            raise
         self.config = load_config()
         self.appearance_state = build_appearance_state(self.config)
         self.landing_page_view.set_appearance(self.appearance_state)
@@ -839,6 +940,7 @@ class SpaceWeatherApplication(Gtk.Application):
         self._settings_smoke_test_passed = False
         self._settings_dialog: SettingsDialog | None = None
         self._signal_source_ids: dict[int, int] = {}
+        self._initial_visibility_source_id: int | None = None
 
     @property
     def settings_smoke_test_passed(self) -> bool:
@@ -862,10 +964,29 @@ class SpaceWeatherApplication(Gtk.Application):
                 self._signal_source_ids[signum] = source_id
 
     def do_activate(self) -> None:
-        window = self.props.active_window
+        window = next(
+            (
+                candidate
+                for candidate in self.get_windows()
+                if isinstance(candidate, MonitorWindow)
+            ),
+            None,
+        )
         if window is None:
             window = MonitorWindow(self, start_monitoring=not self._settings_smoke_test)
-        window.present()
+            start_hidden = bool(window.config.get("start_hidden_in_panel", False))
+            if start_hidden and not (
+                self._shutdown_smoke_test or self._settings_smoke_test
+            ):
+                self._initial_visibility_source_id = GLib.timeout_add(
+                    500,
+                    self._finish_initial_visibility,
+                    window,
+                )
+            else:
+                window.present_existing()
+        else:
+            window.present_existing()
         if self._shutdown_smoke_test and not self._smoke_test_scheduled:
             self._smoke_test_scheduled = True
             print("SHUTDOWN_SMOKE_TEST=WINDOW_STARTED", flush=True)
@@ -874,6 +995,14 @@ class SpaceWeatherApplication(Gtk.Application):
             self._smoke_test_scheduled = True
             print("SETTINGS_SMOKE_TEST=WINDOW_STARTED", flush=True)
             GLib.timeout_add(250, self._open_settings_smoke_test)
+
+    def _finish_initial_visibility(self, window: MonitorWindow) -> bool:
+        self._initial_visibility_source_id = None
+        if window._closing or window.get_visible():
+            return False
+        if not window._panel.is_usable():
+            window.present_existing()
+        return False
 
     def _on_quit_action(self, *_args) -> None:
         self.request_quit()
@@ -920,7 +1049,8 @@ class SpaceWeatherApplication(Gtk.Application):
             "official_watch_notifications": True,
             "official_message_speech": True,
             "always_on_top": False,
-            "launch_minimized": True,
+            "autostart_enabled": False,
+            "start_hidden_in_panel": True,
             "quiet_hours_enabled": True,
             "quiet_hours_start": "21:30",
             "quiet_hours_end": "06:15",
@@ -1041,6 +1171,12 @@ class SpaceWeatherApplication(Gtk.Application):
             self.quit()
 
     def do_shutdown(self) -> None:
+        if self._initial_visibility_source_id is not None:
+            try:
+                GLib.source_remove(self._initial_visibility_source_id)
+            except (TypeError, ValueError):
+                pass
+            self._initial_visibility_source_id = None
         for source_id in self._signal_source_ids.values():
             try:
                 GLib.source_remove(source_id)

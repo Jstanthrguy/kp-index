@@ -32,7 +32,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "quiet_suppresses_notifications": False,
     "quiet_suppresses_speech": True,
     "always_on_top": True,
-    "launch_minimized": False,
+    "autostart_enabled": False,
+    "start_hidden_in_panel": False,
     "speech_rate": 0,
     "retained_alert_keys": 100,
     "appearance_palette": "operational",
@@ -81,6 +82,11 @@ def _merge_config(
     for key, value in raw.items():
         if key in merged:
             merged[key] = value
+    if (
+        "start_hidden_in_panel" not in raw
+        and raw.get("launch_minimized") is True
+    ):
+        merged["start_hidden_in_panel"] = True
     if fallback_invalid_appearance:
         for key, (default, allowed) in _APPEARANCE_ENUM_DEFAULTS.items():
             if not isinstance(merged[key], str) or merged[key] not in allowed:
@@ -123,6 +129,9 @@ def validate_config(config: dict[str, Any]) -> None:
             raise ValueError(f"{key} must be one of: {values}")
     if type(config["reduced_visual_effects"]) is not bool:
         raise ValueError("reduced_visual_effects must be a boolean")
+    for key in ("autostart_enabled", "start_hidden_in_panel"):
+        if type(config[key]) is not bool:
+            raise ValueError(f"{key} must be a boolean")
 
 
 def load_config() -> dict[str, Any]:
