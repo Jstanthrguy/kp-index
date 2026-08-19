@@ -64,8 +64,7 @@ class AlertEngine:
                             title=f"Geomagnetic activity: {label}",
                             body=(
                                 f"Planetary Kp is {kp:.2f} (Kp class {category}) "
-                                f"from {observation.source_label} "
-                                f"(configured {channel} threshold Kp {threshold:g})."
+                                f"from {observation.source_label}."
                             ),
                             urgency="critical" if level >= 2 else "normal",
                             allow_notification=(channel == "notification"),

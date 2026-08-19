@@ -61,6 +61,26 @@ class AlertEngineTests(unittest.TestCase):
         self.assertTrue(events[0].allow_speech)
         self.assertEqual(events[0].metadata["kp_class"], 6)
 
+    def test_coalesced_spoken_alert_omits_configuration_details(self):
+        config = self.config()
+        config["notification_threshold"] = 5.0
+        config["speech_threshold"] = 5.0
+        engine = AlertEngine(config, default_state())
+
+        events = engine.update(snapshot(5.0), NOW)
+
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event.kind, "kp_combined")
+        self.assertTrue(event.allow_notification)
+        self.assertTrue(event.allow_speech)
+        self.assertEqual(
+            event.body,
+            "Planetary Kp is 5.00 (Kp class 5) from test NOAA three-hour authority.",
+        )
+        self.assertNotIn("configured", event.body.lower())
+        self.assertEqual(event.metadata["threshold"], 5.0)
+
     def test_provisional_minute_value_does_not_trigger_or_rearm(self):
         state = default_state()
         engine = AlertEngine(self.config(), state)
