@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 READER_PATH = ROOT / "space_weather_monitor" / "history_reader.py"
+VISUALIZATION_PATH = ROOT / "space_weather_monitor" / "history_visualization.py"
 SIDECAR_PATH = ROOT / "space_weather_monitor" / "history_sidecar.py"
 APP_PATH = ROOT / "space_weather_monitor" / "app.py"
 MAIN_PATH = ROOT / "space_weather_monitor" / "main.py"
@@ -52,9 +53,100 @@ class HistorySidecarContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.reader_source = READER_PATH.read_text(encoding="utf-8")
+        cls.visualization_source = VISUALIZATION_PATH.read_text(encoding="utf-8")
         cls.sidecar_source = SIDECAR_PATH.read_text(encoding="utf-8")
         cls.reader_tree = ast.parse(cls.reader_source)
+        cls.visualization_tree = ast.parse(cls.visualization_source)
         cls.sidecar_tree = ast.parse(cls.sidecar_source)
+
+    def test_visualization_imports_no_graphics_toolkit(self) -> None:
+        imports = imported_modules(self.visualization_tree)
+        forbidden_modules = {
+            "gi",
+            "gi.repository",
+            "Gtk",
+            "Gdk",
+            "Cairo",
+            "cairo",
+        }
+        self.assertTrue(forbidden_modules.isdisjoint(imports), imports)
+        forbidden_identifiers = {"gi", "Gtk", "Gdk", "Cairo", "cairo"}
+        self.assertTrue(
+            forbidden_identifiers.isdisjoint(
+                referenced_identifiers(self.visualization_tree)
+            )
+        )
+
+    def test_visualization_has_no_filesystem_or_network_authority(self) -> None:
+        imports = imported_modules(self.visualization_tree)
+        forbidden_modules = {
+            "os",
+            "pathlib",
+            "socket",
+            "urllib",
+            "urllib.request",
+            "requests",
+            "httpx",
+            "aiohttp",
+            "noaa_client",
+            "space_weather_monitor.noaa_client",
+        }
+        self.assertTrue(forbidden_modules.isdisjoint(imports), imports)
+        forbidden_calls = {
+            "open",
+            "write",
+            "writelines",
+            "write_text",
+            "write_bytes",
+            "mkdir",
+            "replace",
+            "rename",
+            "unlink",
+            "truncate",
+            "urlopen",
+            "fetch_snapshot",
+        }
+        calls = call_names(self.visualization_tree)
+        self.assertTrue(forbidden_calls.isdisjoint(calls), calls)
+
+    def test_visualization_references_no_operational_or_writer_authority(self) -> None:
+        identifiers = referenced_identifiers(self.visualization_tree)
+        forbidden_identifiers = {
+            "NoaaClient",
+            "AlertEngine",
+            "Notifier",
+            "SpaceWeatherSnapshot",
+            "KpObservation",
+            "append_snapshot",
+        }
+        self.assertTrue(forbidden_identifiers.isdisjoint(identifiers))
+        imports = imported_modules(self.visualization_tree)
+        forbidden_modules = {
+            "history",
+            "space_weather_monitor.history",
+            "alert_engine",
+            "space_weather_monitor.alert_engine",
+            "notifiers",
+            "space_weather_monitor.notifiers",
+            "models",
+            "space_weather_monitor.models",
+        }
+        self.assertTrue(forbidden_modules.isdisjoint(imports), imports)
+
+    def test_visualization_contains_no_timers_threads_or_implicit_clock(self) -> None:
+        imports = imported_modules(self.visualization_tree)
+        self.assertTrue({"threading", "time"}.isdisjoint(imports), imports)
+        forbidden_calls = {
+            "Thread",
+            "Timer",
+            "timeout_add",
+            "timeout_add_seconds",
+            "idle_add",
+            "now",
+            "utcnow",
+        }
+        calls = call_names(self.visualization_tree)
+        self.assertTrue(forbidden_calls.isdisjoint(calls), calls)
 
     def test_standalone_gtk_application_and_module_entrypoint_exist(self) -> None:
         classes = {
@@ -66,6 +158,45 @@ class HistorySidecarContractTests(unittest.TestCase):
         self.assertEqual("Gtk.ApplicationWindow", classes["HistorySidecarWindow"])
         self.assertIn('if __name__ == "__main__":', self.sidecar_source)
         self.assertIn("raise SystemExit(main())", self.sidecar_source)
+
+    def test_sidecar_has_drawing_area_resolved_state_seam(self) -> None:
+        self.assertIn("Gtk.DrawingArea()", self.sidecar_source)
+        self.assertIn("build_history_visualization", self.sidecar_source)
+        self.assertIn("self.visualization_state", self.sidecar_source)
+        self.assertIn('connect("draw", self._draw_history_chart)', self.sidecar_source)
+
+    def test_same_center_circle_extends_beyond_revision_diamond(self) -> None:
+        from space_weather_monitor.history_sidecar import _marker_bounds
+        from space_weather_monitor.history_visualization import (
+            MARKER_CIRCLE,
+            MARKER_DIAMOND,
+        )
+
+        center = (37.0, 41.0)
+        circle = _marker_bounds(MARKER_CIRCLE, *center)
+        diamond = _marker_bounds(MARKER_DIAMOND, *center)
+
+        circle_center = (
+            (circle[0] + circle[2]) / 2.0,
+            (circle[1] + circle[3]) / 2.0,
+        )
+        diamond_center = (
+            (diamond[0] + diamond[2]) / 2.0,
+            (diamond[1] + diamond[3]) / 2.0,
+        )
+        self.assertEqual(center, circle_center)
+        self.assertEqual(center, diamond_center)
+        self.assertGreater(circle[2] - circle[0], diamond[2] - diamond[0])
+        self.assertGreater(circle[3] - circle[1], diamond[3] - diamond[1])
+
+    def test_sidecar_retains_journal_table_and_provenance_details(self) -> None:
+        identifiers = referenced_identifiers(self.sidecar_tree)
+        self.assertIn("ListStore", identifiers)
+        self.assertIn("TreeView", identifiers)
+        self.assertIn("_on_selection_changed", identifiers)
+        self.assertIn("Provenance:", self.sidecar_source)
+        self.assertIn("Source URL:", self.sidecar_source)
+        self.assertIn("journal order", self.sidecar_source)
 
     def test_sidecar_imports_no_operational_application_authority(self) -> None:
         imports = imported_modules(self.sidecar_tree)
@@ -220,6 +351,13 @@ class HistorySidecarContractTests(unittest.TestCase):
         }
         for path, digest in expected.items():
             self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest(), path)
+
+    def test_i1_reader_is_byte_identical(self) -> None:
+        expected = "98884201067886544861576bc2efe81f90edd600abbc14c286d64d7d38d968d0"
+        self.assertEqual(
+            expected,
+            hashlib.sha256(READER_PATH.read_bytes()).hexdigest(),
+        )
 
 
 if __name__ == "__main__":

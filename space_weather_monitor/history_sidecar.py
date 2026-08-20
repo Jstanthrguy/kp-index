@@ -18,6 +18,13 @@ from .history_reader import (
     HistoryReadResult,
     read_history,
 )
+from .history_visualization import (
+    MARKER_DIAMOND,
+    MARKER_SOLID,
+    HistoryPlotPoint,
+    HistoryVisualizationState,
+    build_history_visualization,
+)
 
 
 def _css(appearance: AppearanceState) -> bytes:
@@ -59,8 +66,23 @@ def _period_text(record: HistoricalKpRecord) -> str:
     return f"{record.period_hours}-hour period"
 
 
+def _marker_bounds(
+    marker_shape: str,
+    center_x: float,
+    center_y: float,
+) -> tuple[float, float, float, float]:
+    """Return concentric bounds with circles visible behind diamonds."""
+    radius = 5.0 if marker_shape == MARKER_DIAMOND else 8.0
+    return (
+        center_x - radius,
+        center_y - radius,
+        center_x + radius,
+        center_y + radius,
+    )
+
+
 class HistorySidecarWindow(Gtk.ApplicationWindow):
-    """Read-only journal-order presentation of accepted historical facts."""
+    """Read-only chart and journal-order evidence for historical facts."""
 
     def __init__(
         self,
@@ -70,10 +92,13 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
         super().__init__(application=application, title="Kp History")
         self.history_path = history_path
         self.result = read_history(history_path)
+        self.visualization_state = build_history_visualization(
+            self.result.records
+        )
         self.appearance = build_appearance_state({})
 
-        self.set_default_size(920, 620)
-        self.set_size_request(640, 420)
+        self.set_default_size(960, 760)
+        self.set_size_request(680, 540)
         self.set_resizable(True)
 
         self._apply_appearance()
@@ -120,6 +145,22 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
             style="history-integrity" if integrity_text else "history-subtitle",
         )
         root.pack_start(self.integrity_label, False, False, 0)
+
+        chart_frame = Gtk.Frame(label="Chronological factual Kp (UTC)")
+        self.chart = Gtk.DrawingArea()
+        self.chart.set_size_request(-1, 220)
+        self.chart.set_hexpand(True)
+        self.chart.connect("draw", self._draw_history_chart)
+        chart_frame.add(self.chart)
+        root.pack_start(chart_frame, False, True, 0)
+
+        legend = self._label(
+            "Markers: filled circle = accepted observation · "
+            "diamond = authority revision · hollow = minute-only. "
+            "Shape and fill combine when both facts apply.",
+            style="history-subtitle",
+        )
+        root.pack_start(legend, False, False, 0)
 
         self.store = Gtk.ListStore(str, str, str, str, str, str, int)
         for index, record in enumerate(self.result.records):
@@ -169,6 +210,140 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
             self.details.set_text(
                 "No complete supported history records are available."
             )
+
+    @staticmethod
+    def _set_draw_color(context, color: str) -> None:
+        parsed = Gdk.RGBA()
+        if not parsed.parse(color):
+            parsed.parse("#ffffff")
+        context.set_source_rgba(
+            parsed.red,
+            parsed.green,
+            parsed.blue,
+            parsed.alpha,
+        )
+
+    @staticmethod
+    def _plot_position(
+        point: HistoryPlotPoint,
+        left: float,
+        top: float,
+        plot_width: float,
+        plot_height: float,
+    ) -> tuple[float, float]:
+        return (
+            left + point.normalized_x * plot_width,
+            top + (1.0 - point.normalized_y) * plot_height,
+        )
+
+    def _draw_marker(
+        self,
+        context,
+        point: HistoryPlotPoint,
+        x: float,
+        y: float,
+    ) -> None:
+        left, top, right, bottom = _marker_bounds(point.marker_shape, x, y)
+        radius = (right - left) / 2.0
+        if point.marker_shape == MARKER_DIAMOND:
+            context.move_to(x, top)
+            context.line_to(right, y)
+            context.line_to(x, bottom)
+            context.line_to(left, y)
+            context.close_path()
+        else:
+            context.arc(x, y, radius, 0.0, 6.283185307179586)
+
+        if point.marker_fill == MARKER_SOLID:
+            self._set_draw_color(context, self.appearance.focus_accent)
+        else:
+            self._set_draw_color(context, self.appearance.card_background)
+        context.fill_preserve()
+        self._set_draw_color(context, self.appearance.foreground)
+        context.set_line_width(2.0)
+        context.stroke()
+
+    def _draw_history_chart(self, widget, context) -> bool:
+        state: HistoryVisualizationState = self.visualization_state
+        allocation = widget.get_allocation()
+        width = float(allocation.width)
+        height = float(allocation.height)
+
+        self._set_draw_color(context, self.appearance.card_background)
+        context.rectangle(0.0, 0.0, width, height)
+        context.fill()
+
+        if state.is_empty:
+            self._set_draw_color(context, self.appearance.secondary_foreground)
+            context.select_font_face("Sans", 0, 0)
+            context.set_font_size(13.0)
+            context.move_to(24.0, max(32.0, height / 2.0))
+            context.show_text(state.empty_message)
+            return False
+
+        left = 58.0
+        right = 18.0
+        top = 18.0
+        bottom = 38.0
+        plot_width = max(1.0, width - left - right)
+        plot_height = max(1.0, height - top - bottom)
+
+        self._set_draw_color(context, self.appearance.border)
+        context.set_line_width(1.0)
+        context.rectangle(left, top, plot_width, plot_height)
+        context.stroke()
+
+        self._set_draw_color(context, self.appearance.secondary_foreground)
+        context.select_font_face("Sans", 0, 0)
+        context.set_font_size(11.0)
+        context.move_to(8.0, top + 10.0)
+        context.show_text(f"{state.kp_scale_max:g}")
+        context.move_to(8.0, top + plot_height)
+        context.show_text(f"{state.kp_scale_min:g}")
+
+        start_text = state.observation_start_utc.strftime("%Y-%m-%d %H:%M")
+        if state.observation_start_utc == state.observation_end_utc:
+            context.move_to(max(left, left + plot_width / 2.0 - 55.0), height - 10.0)
+            context.show_text(start_text)
+        else:
+            end_text = state.observation_end_utc.strftime("%Y-%m-%d %H:%M")
+            context.move_to(left, height - 10.0)
+            context.show_text(start_text)
+            context.move_to(max(left, left + plot_width - 105.0), height - 10.0)
+            context.show_text(end_text)
+
+        self._set_draw_color(context, self.appearance.focus_accent)
+        context.set_line_width(1.5)
+        for segment in state.segments:
+            start_x, start_y = self._plot_position(
+                segment.start,
+                left,
+                top,
+                plot_width,
+                plot_height,
+            )
+            end_x, end_y = self._plot_position(
+                segment.end,
+                left,
+                top,
+                plot_width,
+                plot_height,
+            )
+            context.move_to(start_x, start_y)
+            context.line_to(end_x, end_y)
+            context.stroke()
+
+        for point in state.points:
+            x, y = self._plot_position(
+                point,
+                left,
+                top,
+                plot_width,
+                plot_height,
+            )
+            self._draw_marker(context, point, x, y)
+
+        return False
 
     @staticmethod
     def _integrity_text(result: HistoryReadResult) -> str:
