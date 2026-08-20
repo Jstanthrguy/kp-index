@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+import ast
+import hashlib
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[1]
+READER_PATH = ROOT / "space_weather_monitor" / "history_reader.py"
+SIDECAR_PATH = ROOT / "space_weather_monitor" / "history_sidecar.py"
+APP_PATH = ROOT / "space_weather_monitor" / "app.py"
+MAIN_PATH = ROOT / "space_weather_monitor" / "main.py"
+PACKAGE_ENTRY_PATH = ROOT / "space_weather_monitor" / "__main__.py"
+WRITER_PATH = ROOT / "space_weather_monitor" / "history.py"
+
+
+def imported_modules(tree: ast.AST) -> set[str]:
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module)
+    return modules
+
+
+def referenced_identifiers(tree: ast.AST) -> set[str]:
+    identifiers: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            identifiers.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            identifiers.add(node.attr)
+    return identifiers
+
+
+def call_names(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name):
+            names.add(node.func.id)
+        elif isinstance(node.func, ast.Attribute):
+            names.add(node.func.attr)
+    return names
+
+
+class HistorySidecarContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.reader_source = READER_PATH.read_text(encoding="utf-8")
+        cls.sidecar_source = SIDECAR_PATH.read_text(encoding="utf-8")
+        cls.reader_tree = ast.parse(cls.reader_source)
+        cls.sidecar_tree = ast.parse(cls.sidecar_source)
+
+    def test_standalone_gtk_application_and_module_entrypoint_exist(self) -> None:
+        classes = {
+            node.name: ast.unparse(node.bases[0])
+            for node in self.sidecar_tree.body
+            if isinstance(node, ast.ClassDef) and node.bases
+        }
+        self.assertEqual("Gtk.Application", classes["HistorySidecarApplication"])
+        self.assertEqual("Gtk.ApplicationWindow", classes["HistorySidecarWindow"])
+        self.assertIn('if __name__ == "__main__":', self.sidecar_source)
+        self.assertIn("raise SystemExit(main())", self.sidecar_source)
+
+    def test_sidecar_imports_no_operational_application_authority(self) -> None:
+        imports = imported_modules(self.sidecar_tree)
+        forbidden = {
+            "app",
+            "space_weather_monitor.app",
+            "main",
+            "space_weather_monitor.main",
+            "landing_page",
+            "space_weather_monitor.landing_page",
+            "landing_page_view",
+            "space_weather_monitor.landing_page_view",
+            "presentation",
+            "space_weather_monitor.presentation",
+        }
+        self.assertTrue(forbidden.isdisjoint(imports), imports & forbidden)
+        identifiers = referenced_identifiers(self.sidecar_tree)
+        self.assertNotIn("MonitorWindow", identifiers)
+        self.assertNotIn("SpaceWeatherApplication", identifiers)
+
+    def test_sidecar_and_reader_import_no_network_or_noaa_authority(self) -> None:
+        forbidden_modules = {
+            "noaa_client",
+            "space_weather_monitor.noaa_client",
+            "urllib.request",
+            "requests",
+            "httpx",
+            "aiohttp",
+            "socket",
+            "diagnostics",
+            "space_weather_monitor.diagnostics",
+        }
+        for tree in (self.sidecar_tree, self.reader_tree):
+            imports = imported_modules(tree)
+            self.assertTrue(
+                forbidden_modules.isdisjoint(imports),
+                imports & forbidden_modules,
+            )
+
+    def test_sidecar_and_reader_reference_no_alert_or_output_authority(self) -> None:
+        forbidden_identifiers = {
+            "NoaaClient",
+            "AlertEngine",
+            "Notifier",
+            "SpaceWeatherSnapshot",
+            "KpObservation",
+        }
+        forbidden_modules = {
+            "alert_engine",
+            "space_weather_monitor.alert_engine",
+            "notifiers",
+            "space_weather_monitor.notifiers",
+        }
+        for tree in (self.sidecar_tree, self.reader_tree):
+            self.assertTrue(
+                forbidden_identifiers.isdisjoint(referenced_identifiers(tree))
+            )
+            self.assertTrue(
+                forbidden_modules.isdisjoint(imported_modules(tree))
+            )
+
+    def test_reader_does_not_import_writer_or_private_decoders(self) -> None:
+        imports = imported_modules(self.reader_tree)
+        self.assertNotIn("history", imports)
+        self.assertNotIn("space_weather_monitor.history", imports)
+        self.assertNotIn("_decode_complete_record", self.reader_source)
+
+    def test_reader_and_sidecar_contain_no_journal_write_or_repair_calls(self) -> None:
+        forbidden_calls = {
+            "open",
+            "write",
+            "writelines",
+            "write_text",
+            "write_bytes",
+            "mkdir",
+            "replace",
+            "rename",
+            "unlink",
+            "truncate",
+            "append_snapshot",
+        }
+        for name, tree in (
+            ("reader", self.reader_tree),
+            ("sidecar", self.sidecar_tree),
+        ):
+            calls = call_names(tree)
+            self.assertTrue(
+                forbidden_calls.isdisjoint(calls),
+                f"{name}: {calls & forbidden_calls}",
+            )
+        self.assertIn("read_bytes", call_names(self.reader_tree))
+
+    def test_period_wording_uses_stored_source_kind_not_null_period(self) -> None:
+        from space_weather_monitor.history_sidecar import _period_text
+
+        minute_only = SimpleNamespace(
+            source_kind="minute_only",
+            period_hours=None,
+        )
+        unavailable_period = SimpleNamespace(
+            source_kind="three_hour_current_observed",
+            period_hours=None,
+        )
+
+        self.assertEqual("provisional minute-only", _period_text(minute_only))
+        neutral_text = _period_text(unavailable_period)
+        self.assertEqual("period unavailable", neutral_text)
+        self.assertNotIn("minute", neutral_text.lower())
+        self.assertNotIn("provisional", neutral_text.lower())
+
+    def test_sidecar_contains_no_noaa_timers_or_polling_loops(self) -> None:
+        imports = imported_modules(self.sidecar_tree)
+        self.assertNotIn("threading", imports)
+        forbidden_calls = {
+            "timeout_add",
+            "timeout_add_seconds",
+            "idle_add",
+            "fetch_snapshot",
+            "select_operational_kp",
+        }
+        calls = call_names(self.sidecar_tree)
+        self.assertTrue(forbidden_calls.isdisjoint(calls), calls & forbidden_calls)
+        self.assertNotIn("while", {type(node).__name__.lower() for node in ast.walk(self.sidecar_tree)})
+
+    def test_sidecar_accepts_an_explicit_isolated_history_path(self) -> None:
+        application = next(
+            node
+            for node in self.sidecar_tree.body
+            if isinstance(node, ast.ClassDef)
+            and node.name == "HistorySidecarApplication"
+        )
+        initializer = next(
+            node
+            for node in application.body
+            if isinstance(node, ast.FunctionDef) and node.name == "__init__"
+        )
+        argument_names = {argument.arg for argument in initializer.args.args}
+        self.assertIn("history_path", argument_names)
+        self.assertIn('"--history"', self.sidecar_source)
+        self.assertIn("read_history(history_path)", self.sidecar_source)
+
+    def test_sidecar_uses_pure_default_appearance_without_loading_config(self) -> None:
+        self.assertIn("build_appearance_state({})", self.sidecar_source)
+        self.assertNotIn("load_config", referenced_identifiers(self.sidecar_tree))
+
+    def test_operational_entrypoints_and_writer_are_byte_identical(self) -> None:
+        expected = {
+            APP_PATH: "5cca011d2df00ec7797dbbb32474a843c96dacbe324b050d0c187c51dd76dbde",
+            MAIN_PATH: "727ac6f4eb5c2c397c1d53ca5455d126a0c59ab3942f02667a6bd56ae0e0304f",
+            PACKAGE_ENTRY_PATH: "130acafaef8483625c857235eb995dace14121a5ba10eec2c7464c9f045153a7",
+            WRITER_PATH: "9f56834abf2288a7bfe0e7192598caa508ad2cab7f43e07a90b0f84b0487d816",
+        }
+        for path, digest in expected.items():
+            self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest(), path)
+
+
+if __name__ == "__main__":
+    unittest.main()
