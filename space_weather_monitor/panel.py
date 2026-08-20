@@ -19,6 +19,7 @@ class PanelAdapter:
         on_open: Callable[[], None],
         on_toggle_pause: Callable[[], None],
         on_check_now: Callable[[], None],
+        on_open_history: Callable[[], None],
         on_quit: Callable[[], None],
         status_icon_factory: Callable[[], object] | None = None,
         badge_renderer: Callable[[str, str], object] | None = None,
@@ -26,6 +27,7 @@ class PanelAdapter:
         self._on_open_callback = on_open
         self._on_toggle_pause_callback = on_toggle_pause
         self._on_check_now_callback = on_check_now
+        self._on_open_history_callback = on_open_history
         self._on_quit_callback = on_quit
         self._icon: object | None = None
         self._menu: Gtk.Menu | None = None
@@ -82,6 +84,11 @@ class PanelAdapter:
         menu.append(check_item)
         menu.append(Gtk.SeparatorMenuItem())
 
+        history_item = Gtk.MenuItem(label="Kp History Viewer")
+        history_item.connect("activate", self._on_open_history)
+        menu.append(history_item)
+        menu.append(Gtk.SeparatorMenuItem())
+
         quit_item = Gtk.MenuItem(label="Quit Kp Index")
         quit_item.connect("activate", self._on_quit)
         menu.append(quit_item)
@@ -99,6 +106,9 @@ class PanelAdapter:
 
     def _on_check_now(self, *_args) -> None:
         self._on_check_now_callback()
+
+    def _on_open_history(self, *_args) -> None:
+        self._on_open_history_callback()
 
     def _on_quit(self, *_args) -> None:
         self._on_quit_callback()

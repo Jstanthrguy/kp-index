@@ -538,6 +538,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
             on_open=self.present_existing,
             on_toggle_pause=self._toggle_monitoring_pause,
             on_check_now=self._manual_refresh,
+            on_open_history=self._open_history_viewer,
             on_quit=self._quit_from_panel,
         )
         if self._start_monitoring:
@@ -729,6 +730,30 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.show_all()
         self.deiconify()
         self.present()
+
+    def _open_history_viewer(self) -> None:
+        if self._closing:
+            return
+        app_info = Gio.DesktopAppInfo.new("kp-history-sidecar.desktop")
+        if app_info is None:
+            self._show_error(
+                "Kp History Viewer could not be opened",
+                "The installed Kp History Viewer desktop entry was not found.",
+            )
+            return
+        try:
+            launched = app_info.launch([], None)
+        except GLib.Error as exc:
+            self._show_error(
+                "Kp History Viewer could not be opened",
+                str(exc),
+            )
+            return
+        if not launched:
+            self._show_error(
+                "Kp History Viewer could not be opened",
+                "The desktop environment did not launch the installed viewer.",
+            )
 
     def _quit_from_panel(self) -> None:
         application = self.get_application()

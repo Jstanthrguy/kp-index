@@ -11,6 +11,7 @@ from space_weather_monitor.panel import PanelAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 PANEL_PATH = ROOT / "space_weather_monitor" / "panel.py"
+APP_PATH = ROOT / "space_weather_monitor" / "app.py"
 
 
 class FakeItem:
@@ -84,6 +85,7 @@ class PanelAdapterTests(unittest.TestCase):
             "on_open": Mock(),
             "on_toggle_pause": Mock(),
             "on_check_now": Mock(),
+            "on_open_history": Mock(),
             "on_quit": Mock(),
         }
         factory = Mock(return_value=icon)
@@ -125,6 +127,8 @@ class PanelAdapterTests(unittest.TestCase):
                 "Pause Monitoring",
                 "Check Now",
                 None,
+                "Kp History Viewer",
+                None,
                 "Quit Kp Index",
             ],
             labels,
@@ -135,10 +139,12 @@ class PanelAdapterTests(unittest.TestCase):
         adapter._menu.items[1].signals["activate"]()
         adapter._menu.items[2].signals["activate"]()
         adapter._menu.items[4].signals["activate"]()
+        adapter._menu.items[6].signals["activate"]()
 
         self.assertEqual(2, callbacks["on_open"].call_count)
         callbacks["on_toggle_pause"].assert_called_once_with()
         callbacks["on_check_now"].assert_called_once_with()
+        callbacks["on_open_history"].assert_called_once_with()
         callbacks["on_quit"].assert_called_once_with()
 
     def test_pause_label_and_transport_usability_are_synchronized(self) -> None:
@@ -161,6 +167,7 @@ class PanelAdapterTests(unittest.TestCase):
                 on_open=Mock(),
                 on_toggle_pause=Mock(),
                 on_check_now=Mock(),
+                on_open_history=Mock(),
                 on_quit=Mock(),
                 status_icon_factory=Mock(side_effect=RuntimeError("no systray")),
             )
@@ -169,6 +176,21 @@ class PanelAdapterTests(unittest.TestCase):
 
 
 class PanelOwnershipTests(unittest.TestCase):
+    def test_history_launch_authority_stays_in_application(self) -> None:
+        panel_source = PANEL_PATH.read_text(encoding="utf-8")
+        app_source = APP_PATH.read_text(encoding="utf-8")
+
+        self.assertNotIn("DesktopAppInfo", panel_source)
+        self.assertNotIn("kp-history-sidecar.desktop", panel_source)
+        self.assertIn(
+            "on_open_history=self._open_history_viewer",
+            app_source,
+        )
+        self.assertIn(
+            'Gio.DesktopAppInfo.new("kp-history-sidecar.desktop")',
+            app_source,
+        )
+
     def test_adapter_owns_no_monitoring_or_output_authority(self) -> None:
         source = PANEL_PATH.read_text(encoding="utf-8")
         tree = ast.parse(source)
