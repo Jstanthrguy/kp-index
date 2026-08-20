@@ -15,7 +15,9 @@ A compact Debian/XFCE GTK utility that monitors NOAA SWPC planetary Kp, three-ho
 - Persistent deduplication, alert-state hold, threshold re-arm delay, optional repeats, quiet hours, and one-hour mute.
 - Fully editable tabbed settings for Alerts, NOAA Messages, and Behavior; disabled outputs retain independently editable future values, and advanced source timing is collapsed by default.
 - Local JSON configuration and state.
+- Standalone read-only Kp history viewer with a factual historical graph and journal-order evidence.
 - XFCE application launcher and optional session autostart.
+- Separate desktop launcher for the operator-invoked history viewer.
 - Offline unit tests, lifecycle contract tests, and NOAA-format fixtures.
 - Terminal diagnostics for DNS, runtime/TLS details, and every NOAA source.
 
@@ -127,13 +129,27 @@ Launch:
 space-weather-monitor
 ```
 
+Open the standalone read-only history viewer from its separate desktop launcher
+or run:
+
+```bash
+kp-history-sidecar
+```
+
+The viewer consumes the persisted Kp history journal written by Space Weather
+Monitor. It does not fetch NOAA data or act as another monitoring client.
+
 ## Local files
 
 ```text
 ~/.config/space-weather-monitor/config.json
 ~/.local/state/space-weather-monitor/state.json
+~/.local/state/space-weather-monitor/kp_history.jsonl
 ~/.local/share/space-weather-monitor/
 ~/.local/bin/space-weather-monitor
+~/.local/bin/kp-history-sidecar
+~/.local/share/applications/space-weather-monitor.desktop
+~/.local/share/applications/kp-history-sidecar.desktop
 ```
 
 ## Uninstall
@@ -152,4 +168,4 @@ Remove configuration and state as well:
 
 ## Current boundary
 
-Version 0.1 intentionally excludes IMF/Bz, solar-wind speed and density, aurora visibility modeling, historical graphs, location-aware night/cloud evaluation, and flight-safety assertions. Kp and NOAA geomagnetic products are displayed as situational information, not as a substitute for aircraft, GNSS, or operator guidance.
+Version 0.1 intentionally excludes IMF/Bz, solar-wind speed and density, aurora visibility modeling, location-aware night/cloud evaluation, and flight-safety assertions. Kp and NOAA geomagnetic products are displayed as situational information, not as a substitute for aircraft, GNSS, or operator guidance.

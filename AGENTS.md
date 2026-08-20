@@ -32,10 +32,12 @@ Protected installed daily driver:
 Protected command launcher:
 
     $HOME/.local/bin/space-weather-monitor
+    $HOME/.local/bin/kp-history-sidecar
 
 Protected desktop launcher:
 
     $HOME/.local/share/applications/space-weather-monitor.desktop
+    $HOME/.local/share/applications/kp-history-sidecar.desktop
 
 Do not modify, replace, install over, or test-write into those installed paths
 unless a task explicitly authorizes candidate installation or promotion.

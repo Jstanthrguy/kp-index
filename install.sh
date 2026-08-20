@@ -71,12 +71,32 @@ exec /usr/bin/python3 -m space_weather_monitor "\$@"
 EOF
 chmod 0755 "$BIN_DIR/space-weather-monitor"
 
+cat > "$BIN_DIR/kp-history-sidecar" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONPATH="$APP_DIR"
+exec /usr/bin/python3 -m space_weather_monitor.history_sidecar "\$@"
+EOF
+chmod 0755 "$BIN_DIR/kp-history-sidecar"
+
 cat > "$APPLICATIONS_DIR/space-weather-monitor.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Space Weather Monitor
 Comment=Monitor NOAA planetary Kp and geomagnetic alerts
 Exec=$BIN_DIR/space-weather-monitor
+Icon=weather-severe-alert
+Terminal=false
+Categories=Utility;Science;
+StartupNotify=true
+EOF
+
+cat > "$APPLICATIONS_DIR/kp-history-sidecar.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Kp History Viewer
+Comment=View persisted Kp history and factual visualization
+Exec=$BIN_DIR/kp-history-sidecar
 Icon=weather-severe-alert
 Terminal=false
 Categories=Utility;Science;
@@ -105,7 +125,13 @@ printf 'APPLICATION=%s
 ' "$APP_DIR"
 printf 'LAUNCHER=%s
 ' "$BIN_DIR/space-weather-monitor"
+printf 'HISTORY_LAUNCHER=%s
+' "$BIN_DIR/kp-history-sidecar"
 printf 'DESKTOP_ENTRY=%s
 ' "$APPLICATIONS_DIR/space-weather-monitor.desktop"
+printf 'HISTORY_DESKTOP_ENTRY=%s
+' "$APPLICATIONS_DIR/kp-history-sidecar.desktop"
 printf 'RUN=space-weather-monitor
+'
+printf 'HISTORY_RUN=kp-history-sidecar
 '
