@@ -245,6 +245,7 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
     ) -> None:
         left, top, right, bottom = _marker_bounds(point.marker_shape, x, y)
         radius = (right - left) / 2.0
+        context.new_path()
         if point.marker_shape == MARKER_DIAMOND:
             context.move_to(x, top)
             context.line_to(right, y)

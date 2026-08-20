@@ -165,6 +165,61 @@ class HistorySidecarContractTests(unittest.TestCase):
         self.assertIn("self.visualization_state", self.sidecar_source)
         self.assertIn('connect("draw", self._draw_history_chart)', self.sidecar_source)
 
+    def test_circle_marker_starts_fresh_cairo_path_before_arc(self) -> None:
+        from types import SimpleNamespace
+
+        from space_weather_monitor.history_sidecar import HistorySidecarWindow
+        from space_weather_monitor.history_visualization import (
+            MARKER_CIRCLE,
+            MARKER_SOLID,
+        )
+
+        calls: list[str] = []
+
+        class FakeContext:
+            def new_path(self) -> None:
+                calls.append("new_path")
+
+            def arc(self, *_args) -> None:
+                calls.append("arc")
+
+            def fill_preserve(self) -> None:
+                calls.append("fill_preserve")
+
+            def set_line_width(self, _width: float) -> None:
+                calls.append("set_line_width")
+
+            def stroke(self) -> None:
+                calls.append("stroke")
+
+        class FakeWindow:
+            appearance = SimpleNamespace(
+                focus_accent="#ffffff",
+                card_background="#000000",
+                foreground="#ffffff",
+            )
+
+            @staticmethod
+            def _set_draw_color(_context, _color: str) -> None:
+                calls.append("set_color")
+
+        point = SimpleNamespace(
+            marker_shape=MARKER_CIRCLE,
+            marker_fill=MARKER_SOLID,
+        )
+
+        HistorySidecarWindow._draw_marker(
+            FakeWindow(),
+            FakeContext(),
+            point,
+            100.0,
+            100.0,
+        )
+
+        self.assertIn("new_path", calls)
+        self.assertIn("arc", calls)
+        self.assertLess(calls.index("new_path"), calls.index("arc"))
+
     def test_same_center_circle_extends_beyond_revision_diamond(self) -> None:
         from space_weather_monitor.history_sidecar import _marker_bounds
         from space_weather_monitor.history_visualization import (
