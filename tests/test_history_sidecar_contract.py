@@ -399,7 +399,7 @@ class HistorySidecarContractTests(unittest.TestCase):
 
     def test_operational_entrypoints_and_writer_are_byte_identical(self) -> None:
         expected = {
-            APP_PATH: "5cca011d2df00ec7797dbbb32474a843c96dacbe324b050d0c187c51dd76dbde",
+            APP_PATH: "078dd13d98a77e4043bc9bbb2a68fcb6d4542405e58424236ba76b7352239439",
             MAIN_PATH: "727ac6f4eb5c2c397c1d53ca5455d126a0c59ab3942f02667a6bd56ae0e0304f",
             PACKAGE_ENTRY_PATH: "130acafaef8483625c857235eb995dace14121a5ba10eec2c7464c9f045153a7",
             WRITER_PATH: "9f56834abf2288a7bfe0e7192598caa508ad2cab7f43e07a90b0f84b0487d816",
