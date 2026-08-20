@@ -22,6 +22,7 @@ from .appearance import (
 )
 from .autostart import synchronize_autostart
 from .config import load_config, load_state, save_config, save_state
+from .history import KpHistoryJournal
 from .landing_page import build_landing_page_state
 from .landing_page_view import LandingPageView
 from .models import GeomagneticOutlookDay, SpaceWeatherSnapshot
@@ -514,6 +515,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.client = NoaaClient(int(self.config["network_timeout_seconds"]))
         self.engine = AlertEngine(self.config, self.state)
         self.notifier = Notifier(self.config, self.state)
+        self.history = KpHistoryJournal()
         self.snapshot: SpaceWeatherSnapshot | None = None
         self.last_check_completed_at_utc: datetime | None = None
         self._retained_output_failures: tuple[str, ...] = ()
@@ -663,6 +665,16 @@ class MonitorWindow(Gtk.ApplicationWindow):
         save_state(self.state)
         self._render(snapshot, self._retained_output_failures)
         self._update_mute_button()
+
+        history = getattr(self, "history", None)
+        if history is not None:
+            try:
+                history.append_snapshot(snapshot, self.last_check_completed_at_utc)
+            except Exception:
+                # History is subordinate observational output and must never
+                # impair the operational snapshot path.
+                pass
+
         return False
 
     def _render(
