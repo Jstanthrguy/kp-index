@@ -397,6 +397,97 @@ class HistorySidecarContractTests(unittest.TestCase):
         self.assertIn("build_appearance_state({})", self.sidecar_source)
         self.assertNotIn("load_config", referenced_identifiers(self.sidecar_tree))
 
+    def test_temporal_viewport_preset_contract_is_exact(self) -> None:
+        from space_weather_monitor.history_visualization import (
+            DEFAULT_HISTORY_PRESET,
+            HISTORY_PRESETS,
+        )
+
+        self.assertEqual(
+            (
+                "12h",
+                "24h",
+                "7d",
+                "14d",
+                "30d",
+                "6m",
+                "1y",
+                "3y",
+                "5y",
+                "10y",
+            ),
+            HISTORY_PRESETS,
+        )
+        self.assertEqual("7d", DEFAULT_HISTORY_PRESET)
+
+    def test_sidecar_contains_bounded_time_navigation_controls(self) -> None:
+        self.assertIn("Gtk.DrawingArea()", self.sidecar_source)
+        self.assertIn("Gtk.ListStore(str, bool)", self.sidecar_source)
+        self.assertIn("Gtk.ComboBox.new_with_model", self.sidecar_source)
+        self.assertIn('"sensitive"', self.sidecar_source)
+        self.assertIn("Gtk.Adjustment.new", self.sidecar_source)
+        self.assertIn("Gtk.Scrollbar.new", self.sidecar_source)
+        self.assertIn('Gtk.Button(label="Latest")', self.sidecar_source)
+        self.assertIn("_on_preset_changed", self.sidecar_source)
+        self.assertIn("_on_time_adjustment_changed", self.sidecar_source)
+        self.assertIn("_on_latest_clicked", self.sidecar_source)
+        self.assertIn("queue_draw", self.sidecar_source)
+
+    def test_sidecar_navigation_does_not_add_clock_or_polling_authority(self) -> None:
+        calls = call_names(self.sidecar_tree)
+        self.assertNotIn("now", calls)
+        self.assertNotIn("utcnow", calls)
+        self.assertNotIn("timeout_add", calls)
+        self.assertNotIn("timeout_add_seconds", calls)
+        self.assertNotIn("fetch_snapshot", calls)
+
+    def test_all_view_and_available_history_are_explicit(self) -> None:
+        from datetime import datetime, timezone
+
+        from space_weather_monitor.history_sidecar import (
+            _format_available_history_span,
+        )
+        from space_weather_monitor.history_visualization import (
+            ALL_HISTORY_VIEW,
+            HISTORY_PRESETS,
+            HISTORY_VIEW_OPTIONS,
+        )
+
+        self.assertEqual("All", ALL_HISTORY_VIEW)
+        self.assertEqual(
+            HISTORY_PRESETS + ("All",),
+            HISTORY_VIEW_OPTIONS,
+        )
+
+        start = datetime(
+            2026,
+            8,
+            20,
+            15,
+            tzinfo=timezone.utc,
+        )
+        end = datetime(
+            2026,
+            8,
+            30,
+            3,
+            tzinfo=timezone.utc,
+        )
+
+        self.assertEqual(
+            "Available history: 9d 12h",
+            _format_available_history_span(start, end),
+        )
+        self.assertIn(
+            "Available history:",
+            self.sidecar_source,
+        )
+
+    def test_sidecar_table_remains_independently_scrollable_and_journal_order(self) -> None:
+        self.assertIn("Gtk.ScrolledWindow()", self.sidecar_source)
+        self.assertIn("self.tree = Gtk.TreeView", self.sidecar_source)
+        self.assertIn("journal order", self.sidecar_source)
+
     def test_operational_entrypoints_and_writer_are_byte_identical(self) -> None:
         expected = {
             APP_PATH: "078dd13d98a77e4043bc9bbb2a68fcb6d4542405e58424236ba76b7352239439",

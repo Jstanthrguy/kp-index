@@ -121,8 +121,11 @@ class HistoryVisualizationTests(unittest.TestCase):
         self.assertEqual(state.points[0].normalized_x, state.points[1].normalized_x)
 
     def test_same_timestamp_records_are_centered_without_jitter(self) -> None:
+        viewport_end = datetime(2026, 8, 20, 0, tzinfo=UTC)
         state = build_history_visualization(
-            (record(kp=3.0), record(kp=4.0), record(kp=5.0))
+            (record(kp=3.0), record(kp=4.0), record(kp=5.0)),
+            preset="12h",
+            viewport_end_utc=viewport_end,
         )
 
         self.assertEqual([0.5, 0.5, 0.5], [p.normalized_x for p in state.points])
@@ -238,11 +241,14 @@ class HistoryVisualizationTests(unittest.TestCase):
         self.assertEqual([1, 0], [point.original_journal_index for point in state.points])
 
     def test_wider_timestamp_range_maps_deterministically(self) -> None:
+        viewport_end = datetime(2026, 8, 19, 18, tzinfo=UTC)
         state = build_history_visualization(
-            tuple(record(observation_hour=hour) for hour in (12, 15, 18))
+            tuple(record(observation_hour=hour) for hour in (12, 15, 18)),
+            preset="12h",
+            viewport_end_utc=viewport_end,
         )
 
-        self.assertEqual([0.0, 0.5, 1.0], [p.normalized_x for p in state.points])
+        self.assertEqual([0.5, 0.75, 1.0], [p.normalized_x for p in state.points])
         self.assertEqual("observation_time_utc", state.x_axis_authority)
 
     def test_visual_scale_expands_and_retains_all_finite_stored_kp(self) -> None:

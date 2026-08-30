@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -13,6 +14,38 @@ MARKER_DIAMOND = "diamond"
 MARKER_SOLID = "solid"
 MARKER_OUTLINE = "outline"
 
+HISTORY_PRESETS = (
+    "12h",
+    "24h",
+    "7d",
+    "14d",
+    "30d",
+    "6m",
+    "1y",
+    "3y",
+    "5y",
+    "10y",
+)
+ALL_HISTORY_VIEW = "All"
+HISTORY_VIEW_OPTIONS = HISTORY_PRESETS + (ALL_HISTORY_VIEW,)
+DEFAULT_HISTORY_PRESET = "7d"
+
+_FIXED_PRESET_DURATIONS = {
+    "12h": timedelta(hours=12),
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "14d": timedelta(days=14),
+    "30d": timedelta(days=30),
+}
+
+_CALENDAR_PRESET_MONTHS = {
+    "6m": 6,
+    "1y": 12,
+    "3y": 36,
+    "5y": 60,
+    "10y": 120,
+}
+
 
 @dataclass(frozen=True)
 class HistoryPlotPoint:
@@ -20,6 +53,7 @@ class HistoryPlotPoint:
 
     original_journal_index: int
     observation_time_utc: datetime
+    period_hours: int | None
     kp: float
     record_disposition: str
     source_kind: str
@@ -48,13 +82,92 @@ class HistoryVisualizationState:
     segments: tuple[HistoryPlotSegment, ...]
     observation_start_utc: datetime | None
     observation_end_utc: datetime | None
+    viewport_start_utc: datetime | None
+    viewport_end_utc: datetime | None
+    selected_preset: str
     kp_scale_min: float
     kp_scale_max: float
     is_empty: bool
     empty_message: str
     x_axis_authority: str = "observation_time_utc"
     y_axis_authority: str = "kp"
-    connection_meaning: str = "consecutive stored historical points"
+    connection_meaning: str = "supported persisted historical continuity"
+
+
+def _require_preset(preset: str) -> None:
+    if preset not in HISTORY_PRESETS:
+        raise ValueError(f"unsupported history preset: {preset}")
+
+
+def _shift_calendar_months(value: datetime, months: int) -> datetime:
+    month_index = value.year * 12 + (value.month - 1) + months
+    target_year, target_month_zero = divmod(month_index, 12)
+    target_month = target_month_zero + 1
+    target_day = min(
+        value.day,
+        calendar.monthrange(target_year, target_month)[1],
+    )
+    return datetime(
+        target_year,
+        target_month,
+        target_day,
+        value.hour,
+        value.minute,
+        value.second,
+        value.microsecond,
+        tzinfo=value.tzinfo,
+        fold=value.fold,
+    )
+
+
+def viewport_start_for_end(
+    viewport_end_utc: datetime,
+    preset: str,
+) -> datetime:
+    """Return the deterministic UTC start bound for one named viewport."""
+    _require_preset(preset)
+
+    fixed = _FIXED_PRESET_DURATIONS.get(preset)
+    if fixed is not None:
+        return viewport_end_utc - fixed
+
+    return _shift_calendar_months(
+        viewport_end_utc,
+        -_CALENDAR_PRESET_MONTHS[preset],
+    )
+
+
+def viewport_end_for_start(
+    viewport_start_utc: datetime,
+    preset: str,
+) -> datetime:
+    """Return the deterministic UTC end bound for one named viewport."""
+    _require_preset(preset)
+
+    fixed = _FIXED_PRESET_DURATIONS.get(preset)
+    if fixed is not None:
+        return viewport_start_utc + fixed
+
+    return _shift_calendar_months(
+        viewport_start_utc,
+        _CALENDAR_PRESET_MONTHS[preset],
+    )
+
+
+def history_preset_available(
+    earliest_observation_utc: datetime,
+    latest_observation_utc: datetime,
+    preset: str,
+) -> bool:
+    """Return whether retained chronology spans one complete named preset."""
+    _require_preset(preset)
+    return (
+        viewport_start_for_end(
+            latest_observation_utc,
+            preset,
+        )
+        >= earliest_observation_utc
+    )
 
 
 def _timedelta_microseconds(value: timedelta) -> int:
@@ -86,8 +199,14 @@ def _kp_coordinate(kp: float, scale_min: float, scale_max: float) -> float:
 
 def build_history_visualization(
     records: Sequence[HistoricalKpRecord],
+    *,
+    preset: str = DEFAULT_HISTORY_PRESET,
+    viewport_end_utc: datetime | None = None,
 ) -> HistoryVisualizationState:
-    """Build chronological chart state without mutating journal-order input."""
+    """Build deterministic viewport chart state without mutating journal input."""
+    if preset != ALL_HISTORY_VIEW:
+        _require_preset(preset)
+
     indexed_records = tuple(enumerate(records))
     if not indexed_records:
         return HistoryVisualizationState(
@@ -95,6 +214,9 @@ def build_history_visualization(
             segments=(),
             observation_start_utc=None,
             observation_end_utc=None,
+            viewport_start_utc=None,
+            viewport_end_utc=None,
+            selected_preset=preset,
             kp_scale_min=0.0,
             kp_scale_max=9.0,
             is_empty=True,
@@ -107,15 +229,57 @@ def build_history_visualization(
             key=lambda item: (item[1].observation_time_utc, item[0]),
         )
     )
+
     observation_start = chronological[0][1].observation_time_utc
     observation_end = chronological[-1][1].observation_time_utc
+
+    if preset == ALL_HISTORY_VIEW:
+        resolved_viewport_start = observation_start
+        resolved_viewport_end = observation_end
+    else:
+        resolved_viewport_end = (
+            observation_end
+            if viewport_end_utc is None
+            else viewport_end_utc
+        )
+        resolved_viewport_start = viewport_start_for_end(
+            resolved_viewport_end,
+            preset,
+        )
+
     kp_scale_min = min(0.0, *(record.kp for _, record in chronological))
     kp_scale_max = max(9.0, *(record.kp for _, record in chronological))
+
+    visible_records = tuple(
+        (journal_index, record)
+        for journal_index, record in chronological
+        if (
+            resolved_viewport_start
+            <= record.observation_time_utc
+            <= resolved_viewport_end
+        )
+    )
+
+    if not visible_records:
+        return HistoryVisualizationState(
+            points=(),
+            segments=(),
+            observation_start_utc=observation_start,
+            observation_end_utc=observation_end,
+            viewport_start_utc=resolved_viewport_start,
+            viewport_end_utc=resolved_viewport_end,
+            selected_preset=preset,
+            kp_scale_min=kp_scale_min,
+            kp_scale_max=kp_scale_max,
+            is_empty=True,
+            empty_message="No accepted history in this interval.",
+        )
 
     points = tuple(
         HistoryPlotPoint(
             original_journal_index=journal_index,
             observation_time_utc=record.observation_time_utc,
+            period_hours=getattr(record, "period_hours", None),
             kp=record.kp,
             record_disposition=record.record_disposition,
             source_kind=record.source_kind,
@@ -139,8 +303,8 @@ def build_history_visualization(
             ),
             normalized_x=_time_coordinate(
                 record.observation_time_utc,
-                observation_start,
-                observation_end,
+                resolved_viewport_start,
+                resolved_viewport_end,
             ),
             normalized_y=_kp_coordinate(
                 record.kp,
@@ -148,18 +312,68 @@ def build_history_visualization(
                 kp_scale_max,
             ),
         )
-        for journal_index, record in chronological
+        for journal_index, record in visible_records
     )
-    segments = tuple(
-        HistoryPlotSegment(start=points[index], end=points[index + 1])
-        for index in range(len(points) - 1)
-    )
+
+    points_by_time: dict[datetime, list[HistoryPlotPoint]] = {}
+    for point in points:
+        points_by_time.setdefault(
+            point.observation_time_utc,
+            [],
+        ).append(point)
+
+    segments: list[HistoryPlotSegment] = []
+
+    # Preserve deterministic same-timestamp factual progression without
+    # treating it as elapsed coverage.
+    for timestamp in sorted(points_by_time):
+        group = points_by_time[timestamp]
+        for index in range(len(group) - 1):
+            segments.append(
+                HistoryPlotSegment(
+                    start=group[index],
+                    end=group[index + 1],
+                )
+            )
+
+    # Three-hour continuity is resolved only from unique accepted
+    # three-hour observation periods. Minute-only facts and raw row
+    # multiplicity cannot bridge a missing three-hour period.
+    three_hour_groups: list[
+        tuple[datetime, list[HistoryPlotPoint]]
+    ] = []
+
+    for timestamp in sorted(points_by_time):
+        group = [
+            point
+            for point in points_by_time[timestamp]
+            if point.period_hours == 3 and not point.is_minute_only
+        ]
+        if group:
+            three_hour_groups.append((timestamp, group))
+
+    for index in range(len(three_hour_groups) - 1):
+        start_time, start_group = three_hour_groups[index]
+        end_time, end_group = three_hour_groups[index + 1]
+
+        if end_time - start_time != timedelta(hours=3):
+            continue
+
+        segments.append(
+            HistoryPlotSegment(
+                start=start_group[-1],
+                end=end_group[0],
+            )
+        )
 
     return HistoryVisualizationState(
         points=points,
-        segments=segments,
+        segments=tuple(segments),
         observation_start_utc=observation_start,
         observation_end_utc=observation_end,
+        viewport_start_utc=resolved_viewport_start,
+        viewport_end_utc=resolved_viewport_end,
+        selected_preset=preset,
         kp_scale_min=kp_scale_min,
         kp_scale_max=kp_scale_max,
         is_empty=False,
