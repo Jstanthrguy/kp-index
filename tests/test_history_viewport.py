@@ -59,9 +59,11 @@ class HistoryViewportTests(unittest.TestCase):
     def test_accepted_presets_and_default_are_exact(self) -> None:
         self.assertEqual(
             (
+                "6h",
                 "12h",
                 "24h",
                 "48h",
+                "72h",
                 "7d",
                 "14d",
                 "30d",
@@ -78,9 +80,11 @@ class HistoryViewportTests(unittest.TestCase):
     def test_fixed_duration_presets_are_exact(self) -> None:
         end = datetime(2026, 8, 30, 3, tzinfo=UTC)
         expected = {
+            "6h": timedelta(hours=6),
             "12h": timedelta(hours=12),
             "24h": timedelta(hours=24),
             "48h": timedelta(hours=48),
+            "72h": timedelta(hours=72),
             "7d": timedelta(days=7),
             "14d": timedelta(days=14),
             "30d": timedelta(days=30),
@@ -193,6 +197,46 @@ class HistoryViewportTests(unittest.TestCase):
                 "6m",
             )
         )
+
+    def test_6h_and_72h_availability_boundaries_are_exact(self) -> None:
+        latest = datetime(2026, 9, 5, 12, tzinfo=UTC)
+
+        for preset, hours in (
+            ("6h", 6),
+            ("72h", 72),
+        ):
+            with self.subTest(preset=preset):
+                exact_start = latest - timedelta(hours=hours)
+                short_start = exact_start + timedelta(seconds=1)
+
+                self.assertTrue(
+                    history_preset_available(
+                        exact_start,
+                        latest,
+                        preset,
+                    )
+                )
+                self.assertFalse(
+                    history_preset_available(
+                        short_start,
+                        latest,
+                        preset,
+                    )
+                )
+                self.assertEqual(
+                    exact_start,
+                    viewport_start_for_end(
+                        latest,
+                        preset,
+                    ),
+                )
+                self.assertEqual(
+                    latest,
+                    viewport_end_for_start(
+                        exact_start,
+                        preset,
+                    ),
+                )
 
     def test_48h_availability_boundary_is_exact(self) -> None:
         latest = datetime(2026, 9, 5, 12, tzinfo=UTC)

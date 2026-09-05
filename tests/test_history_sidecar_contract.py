@@ -405,9 +405,11 @@ class HistorySidecarContractTests(unittest.TestCase):
 
         self.assertEqual(
             (
+                "6h",
                 "12h",
                 "24h",
                 "48h",
+                "72h",
                 "7d",
                 "14d",
                 "30d",

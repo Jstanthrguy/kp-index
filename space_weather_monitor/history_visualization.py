@@ -15,9 +15,11 @@ MARKER_SOLID = "solid"
 MARKER_OUTLINE = "outline"
 
 HISTORY_PRESETS = (
+    "6h",
     "12h",
     "24h",
     "48h",
+    "72h",
     "7d",
     "14d",
     "30d",
@@ -32,9 +34,11 @@ HISTORY_VIEW_OPTIONS = HISTORY_PRESETS + (ALL_HISTORY_VIEW,)
 DEFAULT_HISTORY_PRESET = "7d"
 
 _FIXED_PRESET_DURATIONS = {
+    "6h": timedelta(hours=6),
     "12h": timedelta(hours=12),
     "24h": timedelta(hours=24),
     "48h": timedelta(hours=48),
+    "72h": timedelta(hours=72),
     "7d": timedelta(days=7),
     "14d": timedelta(days=14),
     "30d": timedelta(days=30),
