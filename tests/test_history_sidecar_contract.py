@@ -407,6 +407,7 @@ class HistorySidecarContractTests(unittest.TestCase):
             (
                 "12h",
                 "24h",
+                "48h",
                 "7d",
                 "14d",
                 "30d",

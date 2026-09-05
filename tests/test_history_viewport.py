@@ -61,6 +61,7 @@ class HistoryViewportTests(unittest.TestCase):
             (
                 "12h",
                 "24h",
+                "48h",
                 "7d",
                 "14d",
                 "30d",
@@ -79,6 +80,7 @@ class HistoryViewportTests(unittest.TestCase):
         expected = {
             "12h": timedelta(hours=12),
             "24h": timedelta(hours=24),
+            "48h": timedelta(hours=48),
             "7d": timedelta(days=7),
             "14d": timedelta(days=14),
             "30d": timedelta(days=30),
@@ -190,6 +192,46 @@ class HistoryViewportTests(unittest.TestCase):
                 latest,
                 "6m",
             )
+        )
+
+    def test_48h_availability_boundary_is_exact(self) -> None:
+        latest = datetime(2026, 9, 5, 12, tzinfo=UTC)
+
+        exact_48h_start = latest - timedelta(hours=48)
+        short_48h_start = latest - timedelta(
+            hours=47,
+            minutes=59,
+            seconds=59,
+        )
+
+        self.assertTrue(
+            history_preset_available(
+                exact_48h_start,
+                latest,
+                "48h",
+            )
+        )
+        self.assertFalse(
+            history_preset_available(
+                short_48h_start,
+                latest,
+                "48h",
+            )
+        )
+
+        self.assertEqual(
+            exact_48h_start,
+            viewport_start_for_end(
+                latest,
+                "48h",
+            ),
+        )
+        self.assertEqual(
+            latest,
+            viewport_end_for_start(
+                exact_48h_start,
+                "48h",
+            ),
         )
 
     def test_all_view_uses_entire_retained_history_width(self) -> None:

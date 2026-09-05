@@ -17,6 +17,7 @@ MARKER_OUTLINE = "outline"
 HISTORY_PRESETS = (
     "12h",
     "24h",
+    "48h",
     "7d",
     "14d",
     "30d",
@@ -33,6 +34,7 @@ DEFAULT_HISTORY_PRESET = "7d"
 _FIXED_PRESET_DURATIONS = {
     "12h": timedelta(hours=12),
     "24h": timedelta(hours=24),
+    "48h": timedelta(hours=48),
     "7d": timedelta(days=7),
     "14d": timedelta(days=14),
     "30d": timedelta(days=30),
