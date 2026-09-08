@@ -14,12 +14,15 @@ MARKER_DIAMOND = "diamond"
 MARKER_SOLID = "solid"
 MARKER_OUTLINE = "outline"
 
-HISTORY_PRESETS = (
+SHORT_TERM_HISTORY_PRESETS = (
     "6h",
     "12h",
     "24h",
     "48h",
     "72h",
+)
+
+HISTORY_PRESETS = SHORT_TERM_HISTORY_PRESETS + (
     "7d",
     "14d",
     "30d",
@@ -31,7 +34,7 @@ HISTORY_PRESETS = (
 )
 ALL_HISTORY_VIEW = "All"
 HISTORY_VIEW_OPTIONS = HISTORY_PRESETS + (ALL_HISTORY_VIEW,)
-DEFAULT_HISTORY_PRESET = "7d"
+DEFAULT_HISTORY_PRESET = "48h"
 
 _FIXED_PRESET_DURATIONS = {
     "6h": timedelta(hours=6),
@@ -165,8 +168,15 @@ def history_preset_available(
     latest_observation_utc: datetime,
     preset: str,
 ) -> bool:
-    """Return whether retained chronology spans one complete named preset."""
+    """Return whether one named preset is selectable from retained history."""
     _require_preset(preset)
+
+    # Short-term views describe a requested time interval, not an amount
+    # of retained chronology. Missing chronology remains visible as
+    # unavailable coverage rather than disabling the requested view.
+    if preset in SHORT_TERM_HISTORY_PRESETS:
+        return True
+
     return (
         viewport_start_for_end(
             latest_observation_utc,
@@ -215,18 +225,30 @@ def build_history_visualization(
 
     indexed_records = tuple(enumerate(records))
     if not indexed_records:
+        if preset == ALL_HISTORY_VIEW or viewport_end_utc is None:
+            resolved_viewport_start = None
+            resolved_viewport_end = None
+            empty_message = "No complete supported history records are available."
+        else:
+            resolved_viewport_end = viewport_end_utc
+            resolved_viewport_start = viewport_start_for_end(
+                resolved_viewport_end,
+                preset,
+            )
+            empty_message = "No accepted history in this interval."
+
         return HistoryVisualizationState(
             points=(),
             segments=(),
             observation_start_utc=None,
             observation_end_utc=None,
-            viewport_start_utc=None,
-            viewport_end_utc=None,
+            viewport_start_utc=resolved_viewport_start,
+            viewport_end_utc=resolved_viewport_end,
             selected_preset=preset,
             kp_scale_min=0.0,
             kp_scale_max=9.0,
             is_empty=True,
-            empty_message="No complete supported history records are available.",
+            empty_message=empty_message,
         )
 
     chronological = tuple(

@@ -75,7 +75,7 @@ class HistoryViewportTests(unittest.TestCase):
             ),
             HISTORY_PRESETS,
         )
-        self.assertEqual("7d", DEFAULT_HISTORY_PRESET)
+        self.assertEqual("48h", DEFAULT_HISTORY_PRESET)
 
     def test_fixed_duration_presets_are_exact(self) -> None:
         end = datetime(2026, 8, 30, 3, tzinfo=UTC)
@@ -129,7 +129,7 @@ class HistoryViewportTests(unittest.TestCase):
             viewport_start_for_end(leap_end, "1y"),
         )
 
-    def test_default_view_is_latest_persisted_seven_days(self) -> None:
+    def test_default_model_without_explicit_end_is_latest_persisted_48h(self) -> None:
         first = datetime(2026, 8, 1, 0, tzinfo=UTC)
         latest = datetime(2026, 8, 30, 3, tzinfo=UTC)
 
@@ -137,10 +137,10 @@ class HistoryViewportTests(unittest.TestCase):
             (record(first), record(latest)),
         )
 
-        self.assertEqual("7d", state.selected_preset)
+        self.assertEqual("48h", state.selected_preset)
         self.assertEqual(latest, state.viewport_end_utc)
         self.assertEqual(
-            latest - timedelta(days=7),
+            latest - timedelta(hours=48),
             state.viewport_start_utc,
         )
 
@@ -198,33 +198,30 @@ class HistoryViewportTests(unittest.TestCase):
             )
         )
 
-    def test_6h_and_72h_availability_boundaries_are_exact(self) -> None:
+    def test_short_term_presets_remain_available_when_history_is_short(self) -> None:
         latest = datetime(2026, 9, 5, 12, tzinfo=UTC)
+        retained_start = latest - timedelta(minutes=1)
 
         for preset, hours in (
             ("6h", 6),
+            ("12h", 12),
+            ("24h", 24),
+            ("48h", 48),
             ("72h", 72),
         ):
             with self.subTest(preset=preset):
-                exact_start = latest - timedelta(hours=hours)
-                short_start = exact_start + timedelta(seconds=1)
-
                 self.assertTrue(
                     history_preset_available(
-                        exact_start,
+                        retained_start,
                         latest,
                         preset,
                     )
                 )
-                self.assertFalse(
-                    history_preset_available(
-                        short_start,
-                        latest,
-                        preset,
-                    )
-                )
+
+                expected_start = latest - timedelta(hours=hours)
+
                 self.assertEqual(
-                    exact_start,
+                    expected_start,
                     viewport_start_for_end(
                         latest,
                         preset,
@@ -233,50 +230,45 @@ class HistoryViewportTests(unittest.TestCase):
                 self.assertEqual(
                     latest,
                     viewport_end_for_start(
-                        exact_start,
+                        expected_start,
                         preset,
                     ),
                 )
 
-    def test_48h_availability_boundary_is_exact(self) -> None:
-        latest = datetime(2026, 9, 5, 12, tzinfo=UTC)
+    def test_short_term_view_preserves_missing_leading_coverage(self) -> None:
+        end = datetime(2026, 9, 5, 12, tzinfo=UTC)
+        retained = end - timedelta(hours=10)
 
-        exact_48h_start = latest - timedelta(hours=48)
-        short_48h_start = latest - timedelta(
-            hours=47,
-            minutes=59,
-            seconds=59,
-        )
-
-        self.assertTrue(
-            history_preset_available(
-                exact_48h_start,
-                latest,
-                "48h",
-            )
-        )
-        self.assertFalse(
-            history_preset_available(
-                short_48h_start,
-                latest,
-                "48h",
-            )
+        state = build_history_visualization(
+            (record(retained), record(end)),
+            preset="48h",
+            viewport_end_utc=end,
         )
 
         self.assertEqual(
-            exact_48h_start,
-            viewport_start_for_end(
-                latest,
-                "48h",
-            ),
+            end - timedelta(hours=48),
+            state.viewport_start_utc,
         )
+        self.assertEqual(end, state.viewport_end_utc)
+        self.assertGreater(state.points[0].normalized_x, 0.0)
+        self.assertEqual(1.0, state.points[-1].normalized_x)
+
+    def test_present_endpoint_can_extend_beyond_latest_observation(self) -> None:
+        latest_observation = datetime(2026, 9, 5, 6, tzinfo=UTC)
+        present = datetime(2026, 9, 5, 12, tzinfo=UTC)
+
+        state = build_history_visualization(
+            (record(latest_observation),),
+            preset="48h",
+            viewport_end_utc=present,
+        )
+
         self.assertEqual(
-            latest,
-            viewport_end_for_start(
-                exact_48h_start,
-                "48h",
-            ),
+            present - timedelta(hours=48),
+            state.viewport_start_utc,
         )
+        self.assertEqual(present, state.viewport_end_utc)
+        self.assertLess(state.points[-1].normalized_x, 1.0)
 
     def test_all_view_uses_entire_retained_history_width(self) -> None:
         earliest = datetime(2026, 8, 20, 15, tzinfo=UTC)
@@ -405,6 +397,32 @@ class HistoryViewportTests(unittest.TestCase):
             state.empty_message,
         )
         self.assertIsNotNone(state.observation_start_utc)
+
+    def test_empty_short_term_interval_retains_present_anchored_bounds(self) -> None:
+        present = datetime(2026, 9, 5, 12, tzinfo=UTC)
+
+        state = build_history_visualization(
+            (),
+            preset="48h",
+            viewport_end_utc=present,
+        )
+
+        self.assertTrue(state.is_empty)
+        self.assertEqual((), state.points)
+        self.assertEqual(
+            present - timedelta(hours=48),
+            state.viewport_start_utc,
+        )
+        self.assertEqual(
+            present,
+            state.viewport_end_utc,
+        )
+        self.assertEqual(
+            "No accepted history in this interval.",
+            state.empty_message,
+        )
+        self.assertIsNone(state.observation_start_utc)
+        self.assertIsNone(state.observation_end_utc)
 
     def test_contiguous_three_hour_periods_are_connected(self) -> None:
         base = datetime(2026, 8, 30, 0, tzinfo=UTC)

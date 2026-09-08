@@ -421,24 +421,36 @@ class HistorySidecarContractTests(unittest.TestCase):
             ),
             HISTORY_PRESETS,
         )
-        self.assertEqual("7d", DEFAULT_HISTORY_PRESET)
+        self.assertEqual("48h", DEFAULT_HISTORY_PRESET)
 
-    def test_sidecar_contains_bounded_time_navigation_controls(self) -> None:
+    def test_sidecar_contains_present_anchored_fit_to_width_controls(self) -> None:
         self.assertIn("Gtk.DrawingArea()", self.sidecar_source)
         self.assertIn("Gtk.ListStore(str, bool)", self.sidecar_source)
         self.assertIn("Gtk.ComboBox.new_with_model", self.sidecar_source)
         self.assertIn('"sensitive"', self.sidecar_source)
-        self.assertIn("Gtk.Adjustment.new", self.sidecar_source)
-        self.assertIn("Gtk.Scrollbar.new", self.sidecar_source)
-        self.assertIn('Gtk.Button(label="Latest")', self.sidecar_source)
         self.assertIn("_on_preset_changed", self.sidecar_source)
-        self.assertIn("_on_time_adjustment_changed", self.sidecar_source)
-        self.assertIn("_on_latest_clicked", self.sidecar_source)
         self.assertIn("queue_draw", self.sidecar_source)
+        self.assertIn(
+            "self.viewport_end_utc = self._current_time_utc()",
+            self.sidecar_source,
+        )
+        self.assertIn(
+            "option in SHORT_TERM_HISTORY_PRESETS",
+            self.sidecar_source,
+        )
+        self.assertIn(
+            "if preset in SHORT_TERM_HISTORY_PRESETS:",
+            self.sidecar_source,
+        )
+        self.assertNotIn("Gtk.Adjustment.new", self.sidecar_source)
+        self.assertNotIn("Gtk.Scrollbar.new", self.sidecar_source)
+        self.assertNotIn('Gtk.Button(label="Latest")', self.sidecar_source)
+        self.assertNotIn("_on_time_adjustment_changed", self.sidecar_source)
+        self.assertNotIn("_on_latest_clicked", self.sidecar_source)
 
-    def test_sidecar_navigation_does_not_add_clock_or_polling_authority(self) -> None:
+    def test_sidecar_present_anchor_uses_clock_without_polling_authority(self) -> None:
         calls = call_names(self.sidecar_tree)
-        self.assertNotIn("now", calls)
+        self.assertIn("now", calls)
         self.assertNotIn("utcnow", calls)
         self.assertNotIn("timeout_add", calls)
         self.assertNotIn("timeout_add_seconds", calls)

@@ -30,7 +30,7 @@ from .history_visualization import (
     HistoryVisualizationState,
     build_history_visualization,
     history_preset_available,
-    viewport_end_for_start,
+    SHORT_TERM_HISTORY_PRESETS,
 )
 
 
@@ -129,18 +129,13 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
         super().__init__(application=application, title="Kp History")
         self.history_path = history_path
         self.result = read_history(history_path)
-        self.selected_preset = (
-            DEFAULT_HISTORY_PRESET
-            if self._preset_available(DEFAULT_HISTORY_PRESET)
-            else ALL_HISTORY_VIEW
-        )
-        self.viewport_end_utc = self._latest_observation_time()
+        self.selected_preset = DEFAULT_HISTORY_PRESET
+        self.viewport_end_utc = self._current_time_utc()
         self.visualization_state = build_history_visualization(
             self.result.records,
             preset=self.selected_preset,
             viewport_end_utc=self.viewport_end_utc,
         )
-        self._updating_time_adjustment = False
         self._updating_preset_combo = False
         self.appearance = build_appearance_state({})
 
@@ -245,18 +240,6 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
             0,
         )
 
-        self.latest_button = Gtk.Button(label="Latest")
-        self.latest_button.connect(
-            "clicked",
-            self._on_latest_clicked,
-        )
-        controls.pack_start(
-            self.latest_button,
-            False,
-            False,
-            0,
-        )
-
         self.available_history_label = Gtk.Label(
             label=_format_available_history_span(
                 self._earliest_observation_time(),
@@ -280,31 +263,6 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
         self.chart.connect("draw", self._draw_history_chart)
         chart_frame.add(self.chart)
         root.pack_start(chart_frame, False, True, 0)
-
-        self.time_adjustment = Gtk.Adjustment.new(
-            0.0,
-            0.0,
-            1.0,
-            1.0,
-            1.0,
-            0.0,
-        )
-        self.time_adjustment.connect(
-            "value-changed",
-            self._on_time_adjustment_changed,
-        )
-        self.time_scrollbar = Gtk.Scrollbar.new(
-            Gtk.Orientation.HORIZONTAL,
-            self.time_adjustment,
-        )
-        self.time_scrollbar.set_hexpand(True)
-        root.pack_start(
-            self.time_scrollbar,
-            False,
-            True,
-            0,
-        )
-        self._configure_time_navigation()
 
         legend = self._label(
             "Markers: filled circle = accepted observation · "
@@ -363,6 +321,11 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
                 "No complete supported history records are available."
             )
 
+    @staticmethod
+    def _current_time_utc() -> datetime:
+        """Return the present UTC endpoint for a short-term viewport."""
+        return datetime.now(timezone.utc)
+
     def _earliest_observation_time(self) -> datetime | None:
         if not self.result.records:
             return None
@@ -380,6 +343,9 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
         )
 
     def _preset_available(self, preset: str) -> bool:
+        if preset in SHORT_TERM_HISTORY_PRESETS:
+            return True
+
         earliest = self._earliest_observation_time()
         latest = self._latest_observation_time()
 
@@ -415,112 +381,6 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
         if hasattr(self, "chart"):
             self.chart.queue_draw()
 
-    def _configure_time_navigation(self) -> None:
-        earliest = self._earliest_observation_time()
-        latest = self._latest_observation_time()
-
-        if hasattr(self, "available_history_label"):
-            self.available_history_label.set_text(
-                _format_available_history_span(
-                    earliest,
-                    latest,
-                )
-            )
-
-        self._updating_time_adjustment = True
-        try:
-            if earliest is None or latest is None:
-                self.viewport_end_utc = None
-                self.time_adjustment.configure(
-                    0.0,
-                    0.0,
-                    1.0,
-                    1.0,
-                    1.0,
-                    0.0,
-                )
-                self.time_scrollbar.set_sensitive(False)
-                self.latest_button.set_sensitive(False)
-                return
-
-            if self.selected_preset == ALL_HISTORY_VIEW:
-                self.viewport_end_utc = latest
-                value = latest.timestamp()
-                self.time_adjustment.configure(
-                    value,
-                    value,
-                    value + 1.0,
-                    1.0,
-                    1.0,
-                    0.0,
-                )
-                self.time_scrollbar.set_sensitive(False)
-                self.latest_button.set_sensitive(False)
-                return
-
-            if not self._preset_available(self.selected_preset):
-                self.selected_preset = ALL_HISTORY_VIEW
-                self._set_active_preset(ALL_HISTORY_VIEW)
-                self.viewport_end_utc = latest
-                value = latest.timestamp()
-                self.time_adjustment.configure(
-                    value,
-                    value,
-                    value + 1.0,
-                    1.0,
-                    1.0,
-                    0.0,
-                )
-                self.time_scrollbar.set_sensitive(False)
-                self.latest_button.set_sensitive(False)
-                return
-
-            minimum_end = viewport_end_for_start(
-                earliest,
-                self.selected_preset,
-            )
-
-            current = self.viewport_end_utc or latest
-
-            if current > latest:
-                current = latest
-            if current < minimum_end:
-                current = minimum_end
-
-            lower = minimum_end.timestamp()
-            upper = latest.timestamp()
-            value = current.timestamp()
-
-            if minimum_end == latest:
-                self.viewport_end_utc = latest
-                self.time_adjustment.configure(
-                    value,
-                    value,
-                    value + 1.0,
-                    1.0,
-                    1.0,
-                    0.0,
-                )
-                self.time_scrollbar.set_sensitive(False)
-                self.latest_button.set_sensitive(False)
-                return
-
-            span = upper - lower
-
-            self.viewport_end_utc = current
-            self.time_adjustment.configure(
-                value,
-                lower,
-                upper,
-                3.0 * 3600.0,
-                max(3.0 * 3600.0, span / 10.0),
-                0.0,
-            )
-            self.time_scrollbar.set_sensitive(True)
-            self.latest_button.set_sensitive(True)
-        finally:
-            self._updating_time_adjustment = False
-
     def _on_preset_changed(
         self,
         combo: Gtk.ComboBox,
@@ -542,36 +402,11 @@ class HistorySidecarWindow(Gtk.ApplicationWindow):
 
         self.selected_preset = option
 
-        if option == ALL_HISTORY_VIEW:
+        if option in SHORT_TERM_HISTORY_PRESETS:
+            self.viewport_end_utc = self._current_time_utc()
+        else:
             self.viewport_end_utc = self._latest_observation_time()
 
-        self._configure_time_navigation()
-        self._refresh_visualization()
-
-    def _on_latest_clicked(self, _button: Gtk.Button) -> None:
-        latest = self._latest_observation_time()
-        if latest is None:
-            return
-
-        self.viewport_end_utc = latest
-        self._configure_time_navigation()
-        self._refresh_visualization()
-
-    def _on_time_adjustment_changed(
-        self,
-        adjustment: Gtk.Adjustment,
-    ) -> None:
-        if self._updating_time_adjustment:
-            return
-        if not self.result.records:
-            return
-        if self.selected_preset == ALL_HISTORY_VIEW:
-            return
-
-        self.viewport_end_utc = datetime.fromtimestamp(
-            adjustment.get_value(),
-            tz=timezone.utc,
-        )
         self._refresh_visualization()
 
     @staticmethod
