@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from space_weather_monitor.config import DEFAULT_CONFIG
 from space_weather_monitor.noaa_client import (
     ALERTS_URL,
     FORECAST_URL,
@@ -20,6 +21,7 @@ from space_weather_monitor.noaa_client import (
     observed_max,
     select_operational_kp,
 )
+from space_weather_monitor.presentation import classify_data_health
 
 FIXTURES = Path(__file__).parent / "fixtures"
 UTC = timezone.utc
@@ -75,6 +77,24 @@ class MinuteOnlyFixtureClient(SnapshotFixtureClient):
         raise NoaaDataError("simulated forecast failure")
 
 
+class ForecastFailureFixtureClient(SnapshotFixtureClient):
+    def fetch_forecast(self):
+        raise NoaaDataError("simulated forecast failure")
+
+
+class NoCurrentForecastFixtureClient(SnapshotFixtureClient):
+    def fetch_forecast(self):
+        points = super().fetch_forecast()
+        return [
+            point
+            for point in points
+            if not (
+                point.time_utc <= NOW < point.period_end_utc
+                and point.kind in {"estimated", "observed"}
+            )
+        ]
+
+
 class NoaaClientTests(unittest.TestCase):
     def test_latest_minute_kp_record(self):
         observation = FixtureClient("kp.json").fetch_minute_kp()
@@ -119,6 +139,41 @@ class NoaaClientTests(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(selected.estimated_kp, 5.67)
         self.assertEqual(selected.source_kind, "three_hour_observed")
+
+    def test_forecast_failure_falls_back_to_observed_and_marks_partial(self):
+        with patch("space_weather_monitor.noaa_client.utc_now", return_value=NOW):
+            snapshot = ForecastFailureFixtureClient().fetch_snapshot()
+
+        self.assertIsNotNone(snapshot.kp)
+        self.assertEqual(snapshot.kp.estimated_kp, 5.67)
+        self.assertEqual(snapshot.kp.source_kind, "three_hour_observed")
+        self.assertIn("forecast", snapshot.errors)
+
+        health = classify_data_health(
+            snapshot,
+            DEFAULT_CONFIG,
+            last_check_completed_at_utc=NOW,
+            now=NOW,
+        )
+        self.assertEqual(health.code, "PARTIAL")
+
+    def test_valid_forecast_without_current_point_falls_back_cleanly(self):
+        with patch("space_weather_monitor.noaa_client.utc_now", return_value=NOW):
+            snapshot = NoCurrentForecastFixtureClient().fetch_snapshot()
+
+        self.assertTrue(snapshot.forecast)
+        self.assertIsNotNone(snapshot.kp)
+        self.assertEqual(snapshot.kp.estimated_kp, 5.67)
+        self.assertEqual(snapshot.kp.source_kind, "three_hour_observed")
+        self.assertNotIn("forecast", snapshot.errors)
+
+        health = classify_data_health(
+            snapshot,
+            DEFAULT_CONFIG,
+            last_check_completed_at_utc=NOW,
+            now=NOW,
+        )
+        self.assertEqual(health.code, "CURRENT")
 
     def test_minute_only_is_explicit_and_non_alerting(self):
         minute = FixtureClient("kp_reset.json").fetch_minute_kp()
