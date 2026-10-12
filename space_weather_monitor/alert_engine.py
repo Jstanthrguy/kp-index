@@ -46,6 +46,18 @@ class AlertEngine:
             channel_state = self.state["channels"][channel]
             active = bool(channel_state.get("active"))
 
+            if channel == "notification" and category >= threshold:
+                if not active:
+                    # Only the existing authoritative re-arm creates a new episode.
+                    channel_state["episode"] = int(channel_state.get("episode", 0)) + 1
+                    channel_state["highest_notified_class"] = None
+                    channel_state["last_escalation_attempt_class"] = None
+                    channel_state["acknowledged"] = False
+                    channel_state["delivery_uncertain_episode"] = None
+                elif not channel_state.get("episode"):
+                    # Migration of an already-active pre-I2 channel.
+                    channel_state["episode"] = 1
+
             if category >= threshold:
                 channel_state["below_since"] = None
                 should_emit = enabled and not active
@@ -56,6 +68,17 @@ class AlertEngine:
                     last_emitted = parse_noaa_datetime(channel_state["last_emitted"])
                     if now - last_emitted >= timedelta(minutes=repeat_minutes):
                         should_emit = True
+                if channel == "notification" and enabled and active:
+                    highest = channel_state.get("highest_notified_class")
+                    attempted = channel_state.get("last_escalation_attempt_class")
+                    if (
+                        highest is not None
+                        and category > highest
+                        and (attempted is None or category > attempted)
+                    ):
+                        # A real higher conventional class bypasses repeat timing.
+                        should_emit = True
+                        channel_state["last_escalation_attempt_class"] = category
                 if should_emit:
                     level, label = kp_to_g_level(kp)
                     events.append(

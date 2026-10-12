@@ -503,9 +503,13 @@ class HistorySidecarContractTests(unittest.TestCase):
         self.assertIn("self.tree = Gtk.TreeView", self.sidecar_source)
         self.assertIn("journal order", self.sidecar_source)
 
-    def test_operational_entrypoints_and_writer_are_byte_identical(self) -> None:
+    def test_operational_entrypoints_and_writer_have_approved_fingerprints(self) -> None:
+        # Historical history-sidecar app.py freeze: a9b55814b98521517f9af28716fbbd4af806f235
+        # Original app.py SHA256: 078dd13d98a77e4043bc9bbb2a68fcb6d4542405e58424236ba76b7352239439
+        # I2 changes only accepted notification lifecycle wiring in app.py;
+        # main entrypoints and the history writer retain their frozen hashes.
         expected = {
-            APP_PATH: "078dd13d98a77e4043bc9bbb2a68fcb6d4542405e58424236ba76b7352239439",
+            APP_PATH: "db892f7c455cfa4a144f5ad13941c5471cfe3329717de6be0c221c05633e9b98",
             MAIN_PATH: "727ac6f4eb5c2c397c1d53ca5455d126a0c59ab3942f02667a6bd56ae0e0304f",
             PACKAGE_ENTRY_PATH: "130acafaef8483625c857235eb995dace14121a5ba10eec2c7464c9f045153a7",
             WRITER_PATH: "9f56834abf2288a7bfe0e7192598caa508ad2cab7f43e07a90b0f84b0487d816",

@@ -515,6 +515,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.client = NoaaClient(int(self.config["network_timeout_seconds"]))
         self.engine = AlertEngine(self.config, self.state)
         self.notifier = Notifier(self.config, self.state)
+        if hasattr(self.notifier, "set_acknowledgment_callback"):
+            self.notifier.set_acknowledgment_callback(self._persist_notification_acknowledgment)
         self.history = KpHistoryJournal()
         self.snapshot: SpaceWeatherSnapshot | None = None
         self.last_check_completed_at_utc: datetime | None = None
@@ -660,6 +662,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.snapshot = snapshot
         events = self.engine.update(snapshot)
         failures: list[str] = []
+        if hasattr(self.notifier, "sync_episode"):
+            failures.extend(self.notifier.sync_episode())
         for event in events:
             failures.extend(self.notifier.deliver(event))
         self._retained_output_failures = tuple(failures)
@@ -792,6 +796,17 @@ class MonitorWindow(Gtk.ApplicationWindow):
         if application is not None:
             application.quit()
 
+    def _persist_notification_acknowledgment(self) -> None:
+        if self._closing:
+            return
+        try:
+            save_state(self.state)
+        except OSError as exc:
+            # Preserve the in-memory ACK; expose a persistence failure.
+            self._retained_output_failures += (
+                f"Kp notification acknowledgment not saved: {exc}",
+            )
+
     def _prepare_shutdown(self) -> None:
         if self._closing:
             return
@@ -801,6 +816,9 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._remove_source("_status_timer_id")
         self._manual_refresh_in_progress = False
         self._panel.close()
+        notifier = getattr(self, "notifier", None)
+        if notifier is not None and hasattr(notifier, "shutdown"):
+            notifier.shutdown()
         try:
             save_state(self.state)
         except OSError:

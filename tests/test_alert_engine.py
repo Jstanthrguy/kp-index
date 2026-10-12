@@ -129,5 +129,48 @@ class AlertEngineTests(unittest.TestCase):
         self.assertTrue(events[0].allow_speech)
 
 
+    def test_escalation_ignores_repeat_timer_after_successful_notification(self):
+        config = self.config()
+        config["repeat_minutes"] = 15
+        state = default_state()
+        engine = AlertEngine(config, state)
+        engine.update(snapshot(5.0), NOW)
+        state["channels"]["notification"]["highest_notified_class"] = 5
+        events = engine.update(snapshot(5.67), NOW + timedelta(minutes=1))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].metadata["kp_class"], 6)
+
+    def test_escalation_not_duplicated_on_next_poll_without_delivery(self):
+        config = self.config()
+        config["repeat_minutes"] = 15
+        state = default_state()
+        engine = AlertEngine(config, state)
+        engine.update(snapshot(5.0), NOW)
+        state["channels"]["notification"]["highest_notified_class"] = 5
+        engine.update(snapshot(5.67), NOW + timedelta(minutes=1))
+        self.assertEqual(engine.update(snapshot(5.67), NOW + timedelta(minutes=2)), [])
+
+    def test_authoritative_new_episode_resets_acknowledgment(self):
+        state = default_state()
+        engine = AlertEngine(self.config(), state)
+        engine.update(snapshot(5.0), NOW)
+        channel = state["channels"]["notification"]
+        channel["acknowledged"] = True
+        channel["highest_notified_class"] = 5
+        engine.update(snapshot(4.0), NOW + timedelta(minutes=1))
+        engine.update(snapshot(4.0), NOW + timedelta(minutes=31))
+        engine.update(snapshot(5.0), NOW + timedelta(minutes=32))
+        self.assertEqual(channel["episode"], 2)
+        self.assertFalse(channel["acknowledged"])
+        self.assertIsNone(channel["highest_notified_class"])
+
+    def test_provisional_high_class_never_escalates(self):
+        state = default_state()
+        engine = AlertEngine(self.config(), state)
+        engine.update(snapshot(5.0), NOW)
+        state["channels"]["notification"]["highest_notified_class"] = 5
+        self.assertEqual(engine.update(snapshot(8.0, source_kind="minute_only"), NOW + timedelta(minutes=1)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

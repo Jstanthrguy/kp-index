@@ -169,7 +169,12 @@ def default_state() -> dict[str, Any]:
         "last_provisional_kp": None,
         "last_provisional_kp_time": None,
         "channels": {
-            "notification": {"active": False, "below_since": None, "last_emitted": None},
+            "notification": {
+                "active": False, "below_since": None, "last_emitted": None,
+                "episode": 0, "highest_notified_class": None,
+                "last_escalation_attempt_class": None, "acknowledged": False,
+                "delivery_uncertain_episode": None,
+            },
             "speech": {"active": False, "below_since": None, "last_emitted": None},
         },
         "seen_alert_keys": [],
@@ -204,6 +209,21 @@ def load_state() -> dict[str, Any]:
         for name in ("notification", "speech"):
             if isinstance(channels.get(name), dict):
                 base["channels"][name].update(channels[name])
+    # Treat malformed optional I2 fields conservatively, without changing the
+    # legacy alert/speech state or interpreting string booleans as true.
+    notification = base["channels"]["notification"]
+    episode = notification.get("episode")
+    if type(episode) is not int or episode < 0:
+        notification["episode"] = 0
+    for key in ("highest_notified_class", "last_escalation_attempt_class"):
+        value = notification.get(key)
+        if type(value) is not int or not 0 <= value <= 9:
+            notification[key] = None
+    if type(notification.get("acknowledged")) is not bool:
+        notification["acknowledged"] = False
+    uncertain_episode = notification.get("delivery_uncertain_episode")
+    if type(uncertain_episode) is not int or uncertain_episode < 0:
+        notification["delivery_uncertain_episode"] = None
     return base
 
 
