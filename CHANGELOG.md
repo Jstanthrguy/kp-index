@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-11-27
+
+- Add the operational landing page, appearance settings, panel residency and checked-age semantics.
+- Add standalone factual Kp history journaling and present-anchored 6/12/24/48/72-hour viewing, defaulting to 48 hours with explicit coverage gaps.
+- Isolate asynchronous notification and audio delivery from the GTK refresh path.
+- Qualify same-episode notification replacement, acknowledgment, escalation and bounded cleanup with explicit transport ownership.
+- Preserve notification exposure across restart with durable state commits, exclusive canonical state-path admission and explicit initialization, migration and abandonment commands.
+- Bound shutdown and retire owned output work before reporting success; preserve the existing NOAA authority and independent threshold semantics.
+- Qualify 826 offline tests, native GTK integration, actual XFCE notification and audio backends, and local daily-driver deployment with verified history/configuration preservation.
+- Document fresh installation, stopped-writer upgrades and rollback constraints.
+
 ## 0.1.6 — 2026-08-02
 
 - Preserve the accepted 0.1.5 shutdown implementation.

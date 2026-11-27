@@ -1,4 +1,4 @@
-# Space Weather Monitor 0.1.6 — Behavior Contract
+# Space Weather Monitor 0.2.0 — Behavior Contract
 
 ## Authority boundaries
 
@@ -82,8 +82,9 @@
 
 - The initial GTK idle refresh is one-shot and returns `False`; it cannot become a permanent idle loop.
 - Periodic polling uses a separate timeout callback and the configured polling interval.
-- Title-bar close, `Ctrl+Q`, `SIGINT`, and `SIGTERM` converge on one shutdown path.
-- Shutdown marks the window as closing before destroying widgets, removes the initial-refresh and periodic-timer sources, saves state on a best-effort basis, destroys dependent dialogs, and explicitly quits the GTK application.
+- Title-bar close hides the resident window when the panel is usable; explicit quit, `Ctrl+Q`, `SIGINT`, and `SIGTERM` converge on one shutdown path.
+- Startup requires exclusive canonical state-path ownership and a qualified journal. Maintenance commands classify, explicitly initialize or migrate state, or explicitly abandon unresolved notification exposure without starting monitoring. Migration requires the legacy writer to be stopped.
+- Shutdown stops new admission, removes refresh and status timers, cancels owned audio and gives qualified popup retirement priority within the single five-second budget. Remaining transport retirement and callback drain precede widget teardown and explicit quit. Unconfirmed retirement or uncommitted state cannot be reported as successful shutdown.
 - A network worker already in progress is daemonized and may finish its bounded request, but its result is discarded after shutdown begins.
-- Closing the window must return the launcher process to the shell without `pkill`.
-- `--shutdown-smoke-test` exercises the graphical launch and the same close path, then emits a terminal PASS marker only from GTK application shutdown.
+- Explicit quit must return the launcher process to the shell without `pkill`; a title-bar close that hides the resident window is not a quit.
+- Both smoke modes isolate XDG configuration, data and state, disable NOAA refresh and manual outputs, and exercise graphical lifecycle without production state. `--shutdown-smoke-test` emits a terminal PASS marker only from GTK application shutdown after qualified output retirement.

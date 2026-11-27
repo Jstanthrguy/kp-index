@@ -11,6 +11,7 @@ class AlertEngine:
     def __init__(self, config: dict[str, Any], state: dict[str, Any]) -> None:
         self.config = config
         self.state = state
+        self._official_baselined = False
 
     def update(self, snapshot: SpaceWeatherSnapshot, now: datetime | None = None) -> list[AlertEvent]:
         now = now or utc_now()
@@ -26,7 +27,12 @@ class AlertEngine:
                 self.state["last_provisional_kp"] = snapshot.kp.estimated_kp
                 self.state["last_provisional_kp_time"] = snapshot.kp.time_utc.isoformat()
 
-        events.extend(self._evaluate_official_alerts(snapshot.alerts, first_update))
+        # Official feed readiness is process-local and independent of Kp startup.
+        # A valid empty feed establishes the baseline; acquisition errors do not.
+        if "alerts" not in snapshot.errors and "client" not in snapshot.errors:
+            events.extend(self._evaluate_official_alerts(
+                snapshot.alerts, not self._official_baselined))
+            self._official_baselined = True
         self.state["initialized"] = True
         return events
 
@@ -133,9 +139,9 @@ class AlertEngine:
         seen = list(self.state.get("seen_alert_keys", []))
         seen_set = set(seen)
         events: list[AlertEvent] = []
-        new_alerts = [alert for alert in reversed(alerts) if alert.key not in seen_set]
-
-        for alert in new_alerts:
+        for alert in reversed(alerts):
+            if alert.key in seen_set:
+                continue
             if not first_update and self._official_alert_enabled(alert):
                 urgent = (alert.product_id.startswith("K") and alert.product_id.endswith("A")) or "SUDDEN IMPULSE" in alert.headline.upper()
                 events.append(
@@ -170,20 +176,32 @@ class AlertEngine:
 
     @staticmethod
     def _coalesce(events: list[AlertEvent]) -> list[AlertEvent]:
-        if len(events) < 2:
+        notifications = [i for i, event in enumerate(events)
+                         if event.kind == "kp_notification" and event.allow_notification
+                         and not event.allow_speech]
+        speeches = [i for i, event in enumerate(events)
+                    if event.kind == "kp_speech" and event.allow_speech
+                    and not event.allow_notification]
+        if len(notifications) != 1 or len(speeches) != 1:
             return events
-        notification = next((event for event in events if event.allow_notification), None)
-        speech = next((event for event in events if event.allow_speech), None)
-        if notification and speech and notification.metadata.get("kp") == speech.metadata.get("kp"):
-            return [
-                AlertEvent(
-                    kind="kp_combined",
-                    title=notification.title,
-                    body=notification.body,
-                    urgency=notification.urgency,
-                    allow_notification=True,
-                    allow_speech=True,
-                    metadata=notification.metadata,
-                )
-            ]
-        return events
+        ni, si = notifications[0], speeches[0]
+        notification, speech = events[ni], events[si]
+        kp = notification.metadata.get("kp")
+        if (kp is None or kp != speech.metadata.get("kp")
+                or notification.metadata.get("kp_class") != speech.metadata.get("kp_class")
+                or notification.metadata.get("source_kind") != speech.metadata.get("source_kind")
+                or (notification.title, notification.body, notification.urgency)
+                != (speech.title, speech.body, speech.urgency)):
+            return events
+        combined = AlertEvent(
+            kind="kp_combined",
+            title=notification.title,
+            body=notification.body,
+            urgency=notification.urgency,
+            allow_notification=True,
+            allow_speech=True,
+            metadata=notification.metadata,
+        )
+        first, second = sorted((ni, si))
+        return [combined if i == first else event
+                for i, event in enumerate(events) if i != second]

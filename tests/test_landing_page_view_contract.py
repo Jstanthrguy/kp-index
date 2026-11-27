@@ -332,16 +332,16 @@ class LandingPageViewContractTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, source)
 
-    def test_snapshot_alert_output_save_and_render_order_is_preserved(self) -> None:
+    def test_snapshot_recognition_persist_render_history_admit_order(self) -> None:
         apply_snapshot = method_node(self.monitor, "_apply_snapshot")
         source = ast.get_source_segment(self.app_source, apply_snapshot) or ""
         ordered = (
             "self.last_check_completed_at_utc = utc_now()",
             "self.snapshot = snapshot",
-            "events = self.engine.update(snapshot)",
-            "self.notifier.deliver(event)",
-            "save_state(self.state)",
+            "plan = self.outputs.recognize(snapshot)",
             "self._render(snapshot, self._retained_output_failures)",
+            "history.append_snapshot(snapshot, self.last_check_completed_at_utc)",
+            "self.outputs.admit(plan)",
         )
         positions = [source.index(fragment) for fragment in ordered]
         self.assertEqual(sorted(positions), positions)

@@ -1,0 +1,3 @@
+# Generated Python bytecode (local caches are not release artifacts).
+__pycache__/
+*.py[cod]

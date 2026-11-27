@@ -480,7 +480,7 @@ class AppearanceIntegrationContractTests(unittest.TestCase):
 
     def test_lane_b_focused_test_is_byte_identical(self) -> None:
         self.assertEqual(
-            "699fa6f8b7bf834db30b1c2c225679ea0d64d580d7426530d963b03c47207638",
+            "d502f015ca9271cffb38ace1e33afdb21a7e9e310f87788e81c6a9de659ece1d",
             hashlib.sha256(LANE_B_TEST_PATH.read_bytes()).hexdigest(),
         )
 

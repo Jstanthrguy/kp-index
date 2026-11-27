@@ -508,9 +508,12 @@ class HistorySidecarContractTests(unittest.TestCase):
         # Original app.py SHA256: 078dd13d98a77e4043bc9bbb2a68fcb6d4542405e58424236ba76b7352239439
         # I2 changes only accepted notification lifecycle wiring in app.py;
         # main entrypoints and the history writer retain their frozen hashes.
+        # KPA-05B2 supersedes the app.py fingerprint for the qualified GTK
+        # output-coordinator integration; activation remains gated.
+        # KPA-07B supersedes app.py and main.py for runtime bootstrap and shutdown.
         expected = {
-            APP_PATH: "db892f7c455cfa4a144f5ad13941c5471cfe3329717de6be0c221c05633e9b98",
-            MAIN_PATH: "727ac6f4eb5c2c397c1d53ca5455d126a0c59ab3942f02667a6bd56ae0e0304f",
+            APP_PATH: "c8ea26c93d9ab0a8aacb404ab617ad7c8abcfa2f8b16a0b08d29edbc9e78afec",
+            MAIN_PATH: "5c4da26e38702da2b83cbfee3b13af034d3e727f585540de43174fcd280176c2",
             PACKAGE_ENTRY_PATH: "130acafaef8483625c857235eb995dace14121a5ba10eec2c7464c9f045153a7",
             WRITER_PATH: "9f56834abf2288a7bfe0e7192598caa508ad2cab7f43e07a90b0f84b0487d816",
         }

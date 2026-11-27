@@ -56,9 +56,9 @@ def application_window(*, accepted_at: datetime | None = None) -> SimpleNamespac
         _manual_refresh_in_progress=False,
         _monitoring_paused=False,
         snapshot=None,
-        engine=SimpleNamespace(update=Mock(return_value=[]), config=None),
-        notifier=SimpleNamespace(deliver=Mock(return_value=[]), config=None),
-        state={},
+        outputs=SimpleNamespace(recognize=Mock(return_value=object()), admit=Mock(),
+                                failures=(), update_config=Mock()),
+        _sync_output_health=Mock(),
         config=deepcopy(DEFAULT_CONFIG),
         appearance_state=None,
         client=object(),
@@ -102,7 +102,6 @@ class RefreshEntryPathTests(unittest.TestCase):
         result = snapshot(fetched_at=NOW - timedelta(minutes=15))
         with (
             patch("space_weather_monitor.app.utc_now", return_value=NOW),
-            patch("space_weather_monitor.app.save_state"),
         ):
             MonitorWindow._apply_snapshot(window, result)
 
@@ -132,7 +131,6 @@ class RefreshEntryPathTests(unittest.TestCase):
 
         with (
             patch("space_weather_monitor.app.utc_now", return_value=NOW),
-            patch("space_weather_monitor.app.save_state"),
         ):
             MonitorWindow._apply_snapshot(window, snapshot())
 
@@ -159,7 +157,6 @@ class RefreshEntryPathTests(unittest.TestCase):
 
         with (
             patch("space_weather_monitor.app.utc_now", return_value=NOW),
-            patch("space_weather_monitor.app.save_state"),
         ):
             MonitorWindow._apply_snapshot(window, snapshot())
 
@@ -191,7 +188,6 @@ class RefreshEntryPathTests(unittest.TestCase):
 
         with (
             patch("space_weather_monitor.app.utc_now", return_value=NOW),
-            patch("space_weather_monitor.app.save_state"),
         ):
             MonitorWindow._apply_snapshot(window, snapshot())
 
@@ -209,14 +205,13 @@ class AcceptedCompletionTests(unittest.TestCase):
 
         with (
             patch("space_weather_monitor.app.utc_now", return_value=NOW),
-            patch("space_weather_monitor.app.save_state"),
         ):
             MonitorWindow._apply_snapshot(window, snapshot())
 
         self.assertEqual(NOW, window.last_check_completed_at_utc)
         self.assertFalse(window._poll_in_progress)
         self.assertTrue(window._monitoring_paused)
-        window.engine.update.assert_called_once_with(window.snapshot)
+        window.outputs.recognize.assert_called_once_with(window.snapshot)
 
     def test_delayed_fetch_displays_zero_age_when_accepted(self) -> None:
         window = application_window()
@@ -227,7 +222,6 @@ class AcceptedCompletionTests(unittest.TestCase):
                 "space_weather_monitor.app.utc_now",
                 side_effect=(NOW, NOW + timedelta(milliseconds=900)),
             ),
-            patch("space_weather_monitor.app.save_state"),
         ):
             MonitorWindow._apply_snapshot(window, result)
 
@@ -246,7 +240,6 @@ class AcceptedCompletionTests(unittest.TestCase):
                 window = application_window(accepted_at=previous)
                 with (
                     patch("space_weather_monitor.app.utc_now", return_value=NOW),
-                    patch("space_weather_monitor.app.save_state"),
                 ):
                     MonitorWindow._apply_snapshot(window, result)
                 self.assertEqual(NOW, window.last_check_completed_at_utc)
@@ -262,33 +255,30 @@ class AcceptedCompletionTests(unittest.TestCase):
         self.assertFalse(continuation)
         self.assertEqual(previous, window.last_check_completed_at_utc)
         clock.assert_not_called()
-        window.engine.update.assert_not_called()
+        window.outputs.recognize.assert_not_called()
 
-    def test_completion_is_recorded_before_alert_output_save_and_render(self) -> None:
+    def test_completion_is_recorded_before_recognition_persist_render_and_admit(self) -> None:
         window = application_window(accepted_at=NOW - timedelta(minutes=5))
-        events = [object()]
+        plan = object()
+        order = []
 
-        def update(_snapshot):
+        def recognize(_snapshot):
             self.assertEqual(NOW, window.last_check_completed_at_utc)
-            return events
+            order.append("recognize/persist")
+            return plan
 
-        window.engine.update.side_effect = update
-        window.notifier.deliver.return_value = ["speech failed"]
-        render = Mock()
-        window._render = render
+        window.outputs.recognize.side_effect = recognize
+        window.outputs.failures = ("speech failed",)
+        window._render = Mock(side_effect=lambda *_: order.append("render"))
+        window.outputs.admit.side_effect = lambda _: order.append("admit")
 
-        with (
-            patch("space_weather_monitor.app.utc_now", return_value=NOW),
-            patch("space_weather_monitor.app.save_state") as save,
-        ):
+        with patch("space_weather_monitor.app.utc_now", return_value=NOW):
             MonitorWindow._apply_snapshot(window, snapshot())
 
         self.assertEqual(("speech failed",), window._retained_output_failures)
-        save.assert_called_once_with(window.state)
-        render.assert_called_once_with(
-            window.snapshot,
-            ("speech failed",),
-        )
+        self.assertEqual(["recognize/persist", "render", "admit"], order)
+        window.outputs.admit.assert_called_once_with(plan)
+        window._render.assert_called_once_with(window.snapshot, ("speech failed",))
 
     def test_refresh_start_has_no_completion_timestamp_assignment(self) -> None:
         source = APP_PATH.read_text(encoding="utf-8")
@@ -367,12 +357,14 @@ class StatusTimerTests(unittest.TestCase):
             _closing=False,
             _remove_source=Mock(),
             _manual_refresh_in_progress=True,
-            state={},
+            _manual_pending={},
+            _manual_error_dialog=None,
+            _application_owner=SimpleNamespace(hold=Mock()),
+            outputs=SimpleNamespace(begin_shutdown=Mock()),
+            _schedule_output_timer=Mock(),
             _panel=SimpleNamespace(close=Mock()),
         )
-
-        with patch("space_weather_monitor.app.save_state"):
-            MonitorWindow._prepare_shutdown(window)
+        MonitorWindow._prepare_shutdown(window)
 
         self.assertTrue(window._closing)
         self.assertEqual(
@@ -383,6 +375,8 @@ class StatusTimerTests(unittest.TestCase):
             ],
             window._remove_source.call_args_list,
         )
+        window.outputs.begin_shutdown.assert_called_once_with(deadline=window._shutdown_deadline)
+        window._schedule_output_timer.assert_called_once_with()
 
     def test_status_callback_has_only_presentation_call_authority(self) -> None:
         source = APP_PATH.read_text(encoding="utf-8")

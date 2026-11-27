@@ -16,10 +16,14 @@ Repository root:
 
 Version-control policy:
 
-- Git is local-only.
-- No Git remote may be configured.
-- Do not publish to GitHub or any other hosted repository.
-- Do not push, fetch, pull, clone, or otherwise contact a remote repository.
+- The operator-approved SSH `origin` remote at
+  `git@github.com:Jstanthrguy/kp_index.git` is permitted.
+- Remote presence does not authorize network operations or publication.
+- Do not add, remove, rename, or modify Git remotes without
+  explicit operator authorization.
+- Do not push, fetch, pull, clone, publish, or otherwise contact
+  a remote repository without explicit authorization for that
+  specific operation.
 - Network access is prohibited unless the operator explicitly authorizes it for
   a particular task.
 - Do not install packages or add external dependencies without explicit

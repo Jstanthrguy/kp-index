@@ -80,9 +80,9 @@ def fake_window(*, history=...):
         _poll_in_progress=True,
         _manual_refresh_in_progress=False,
         snapshot=None,
-        engine=SimpleNamespace(update=Mock(return_value=[])),
-        notifier=SimpleNamespace(deliver=Mock(return_value=[])),
-        state={},
+        outputs=SimpleNamespace(recognize=Mock(return_value=object()), admit=Mock(),
+                                failures=()),
+        _sync_output_health=Mock(),
         landing_page_view=view,
         _retained_output_failures=(),
         _render=Mock(),
@@ -500,16 +500,15 @@ class ApplicationIntegrationTests(unittest.TestCase):
 
         window = fake_window(history=history)
 
-        def engine_update(_snapshot):
-            order.append("engine")
-            return [event]
+        def recognize(_snapshot):
+            order.append("recognize/persist")
+            return event
 
-        def notifier_deliver(_event):
-            order.append("notify")
-            return []
+        def admit(_plan):
+            order.append("admit")
 
-        window.engine.update.side_effect = engine_update
-        window.notifier.deliver.side_effect = notifier_deliver
+        window.outputs.recognize.side_effect = recognize
+        window.outputs.admit.side_effect = admit
         window._render.side_effect = lambda *_args: order.append("render")
         window._update_mute_button.side_effect = lambda: order.append("mute")
 
@@ -520,19 +519,15 @@ class ApplicationIntegrationTests(unittest.TestCase):
                 "space_weather_monitor.app.utc_now",
                 return_value=CHECK,
             ),
-            patch(
-                "space_weather_monitor.app.save_state",
-                side_effect=lambda _state: order.append("state"),
-            ) as save,
         ):
             continuation = MonitorWindow._apply_snapshot(window, result)
 
         self.assertFalse(continuation)
         self.assertEqual(
-            ["engine", "notify", "state", "render", "mute", "history"],
+            ["recognize/persist", "render", "mute", "history", "admit"],
             order,
         )
-        save.assert_called_once_with(window.state)
+        window.outputs.admit.assert_called_once_with(event)
         history.append_snapshot.assert_called_once_with(result, CHECK)
         window._render.assert_called_once()
         window._update_mute_button.assert_called_once_with()
@@ -561,7 +556,6 @@ class ApplicationIntegrationTests(unittest.TestCase):
                 "space_weather_monitor.app.utc_now",
                 return_value=CHECK,
             ),
-            patch("space_weather_monitor.app.save_state"),
         ):
             continuation = MonitorWindow._apply_snapshot(window, result)
             candidate = history_path()

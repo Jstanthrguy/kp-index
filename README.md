@@ -1,25 +1,16 @@
-# Space Weather Monitor 0.1.6
+# Space Weather Monitor 0.2.0
 
-A compact Debian/XFCE GTK utility that monitors NOAA SWPC planetary Kp, three-hour forecasts, official geomagnetic messages, and the NOAA three-day probabilistic geomagnetic outlook.
+Kp Index is a local GTK 3 desktop utility for Debian/XFCE that monitors NOAA SWPC planetary Kp and geomagnetic messages. No account or cloud service is required.
 
-## Included
+## Features
 
-- Compact GTK 3 monitor window with a continuous Kp color scale.
-- Separate current three-hour authority, developing one-minute estimate, latest completed observation, warning, and alert-hold state.
-- Stable `Data status` reporting that does not change to `Updating…` during automatic polling.
-- Manual refresh activity shown only on the Refresh button.
-- Explicit `CURRENT`, `PARTIAL`, `DEGRADED`, `STALE`, and `OFFLINE` source-health states.
-- Details window with current authority, 24-hour observed peak, active warning, forecast maximum, official message text, and NOAA three-day probabilities.
-- Independent visual, desktop-notification, and speech thresholds.
-- NOAA alert, warning, watch, and sudden-impulse handling, with optional speech.
-- Persistent deduplication, alert-state hold, threshold re-arm delay, optional repeats, quiet hours, and one-hour mute.
-- Fully editable tabbed settings for Alerts, NOAA Messages, and Behavior; disabled outputs retain independently editable future values, and advanced source timing is collapsed by default.
-- Local JSON configuration and state.
-- Standalone read-only Kp history viewer with a factual historical graph and journal-order evidence.
-- XFCE application launcher and optional session autostart.
-- Separate desktop launcher for the operator-invoked history viewer.
-- Offline unit tests, lifecycle contract tests, and NOAA-format fixtures.
-- Terminal diagnostics for DNS, runtime/TLS details, and every NOAA source.
+- Current three-hour operational Kp, separate developing one-minute trend, completed observations, active warnings and retained storm holds.
+- Clearly separated future forecast and watch context, source health, checked age and detailed NOAA probabilities.
+- Independent visual, desktop-notification and speech thresholds; configurable re-arm, repeat, quiet hours, mute and official-message handling.
+- Asynchronous notification and audio delivery, same-episode notification replacement, acknowledgment and escalation tracking, durable notification exposure protection and bounded shutdown.
+- Panel residency with pause, resume, check now, history and explicit quit; configurable appearance and login startup.
+- Read-only history viewer with present-anchored 6, 12, 24, 48 and 72 hour windows (48 hours by default). Observation gaps are not filled or interpolated.
+- Local configuration, recognition state and history; offline tests and NOAA connectivity diagnostics.
 
 ## NOAA sources
 
@@ -31,141 +22,150 @@ A compact Debian/XFCE GTK utility that monitors NOAA SWPC planetary Kp, three-ho
 
 The three-day outlook publishes mutually exclusive daily categories: Active, Minor storm, Moderate storm, and Strong–Extreme storm. The Details window also presents those categories as cumulative Kp thresholds (`Kp ≥4`, `Kp ≥5`, `Kp ≥6`, and `Kp ≥7`) and labels that conversion explicitly.
 
-## Changes in 0.1.6
-
-- Preserve the accepted 0.1.5 lifecycle and shutdown path unchanged.
-- Remove dependency-based sensitivity locks from threshold, official-message speech, and quiet-hour values.
-- Make every visible settings control explicitly sensitive, focusable, and editable.
-- Add separate Apply and Save actions with visible saved/unsaved/validation feedback.
-- Keep Apply in the dialog so multiple groups can be changed and verified without closing it.
-- Add speech-rate and network-timeout controls to the existing tab structure.
-- Apply settings without forcing an unnecessary NOAA refresh.
-- Add an isolated graphical `--settings-smoke-test` that changes controls, saves them, reloads them, and exits without touching the operator configuration.
-- Expand offline regression coverage to 48 tests.
-
 ## Debian 12 dependencies
+
+Install the required GTK bindings and the supported desktop/audio tools:
 
 ```bash
 sudo apt install python3-gi gir1.2-gtk-3.0 libnotify-bin speech-dispatcher
 ```
 
-Optional warning sound support:
+An XFCE graphical session with a session D-Bus and a notification daemon is needed for normal operation. For optional warning sounds on Debian 12, install the package providing `canberra-gtk-play`:
 
 ```bash
-sudo apt install libcanberra-gtk3-module
+sudo apt install gnome-session-canberra
 ```
 
-## Validate
+Speech requires a functioning Speech Dispatcher backend. Audio completion is backend-level evidence, not proof of audible playback.
+
+## Validate the source
 
 ```bash
-./run-tests.sh
+sha256sum --strict -c SHA256SUMS
+PYTHONDONTWRITEBYTECODE=1 ./run-tests.sh
 ```
 
-## Diagnose NOAA connectivity
-
-```bash
-space-weather-monitor --diagnose
-```
-
-The diagnostic does not start GTK. It checks DNS and reports minute Kp, observed Kp, three-hour forecast, three-day outlook, alerts, operational Kp selection, and alert-state hold separately.
-
-## Verify clean shutdown
-
-Run this from a terminal on the graphical desktop:
-
-```bash
-space-weather-monitor --shutdown-smoke-test
-```
-
-The window opens briefly, requests the same shutdown path used by the title-bar close button, and must return to the shell with:
-
-```text
-SHUTDOWN_SMOKE_TEST=WINDOW_STARTED
-SHUTDOWN_SMOKE_TEST=REQUEST_CLOSE
-SHUTDOWN_SMOKE_TEST=PASS
-```
-
-Normal close methods are the title-bar **X**, `Ctrl+Q`, `Ctrl+C` from the launching terminal, or `SIGTERM`. No `pkill` should be required.
-
-## Verify settings controls and persistence
-
-Close the normal monitor, then run:
-
-```bash
-space-weather-monitor --settings-smoke-test
-```
-
-This uses temporary XDG configuration, state, and data directories. It opens the real GTK settings dialog, changes representative controls from all three tabs, saves and reloads them, closes, and must print:
-
-```text
-SETTINGS_SMOKE_TEST=WINDOW_STARTED
-SETTINGS_SMOKE_TEST=DIALOG_OPENED
-SETTINGS_SMOKE_TEST=CONTROLS_PASS
-SETTINGS_SMOKE_TEST=PERSISTENCE_PASS
-SETTINGS_SMOKE_TEST=PASS
-```
-
-The test cannot alter `~/.config/space-weather-monitor/config.json`.
+Version 0.2.0 was qualified with 826 offline tests. Native GTK, D-Bus notification replacement/dismissal and audio backends were separately exercised on Debian 12/XFCE. These checks do not establish compatibility with every desktop or notification daemon.
 
 ## Install or upgrade
 
-Without autostart:
+Use a terminal as your normal desktop user, not root. Quit any running monitor explicitly (panel **Quit** or Ctrl+Q); the title-bar X may only hide it. Also close the history viewer before replacing or removing the installed package. Do not start either application during installation or state maintenance.
+
+For an upgrade, first back up the existing installed package, command and desktop launchers, autostart entry, configuration, state and history, with the old writer stopped. Preserve exact bytes and verify your backup. The installer backs up the previous package only, not the complete state and launcher boundary.
 
 ```bash
 ./install.sh
 ```
 
-With XFCE session autostart:
+The installer copies the whole package and creates two launchers. It does not initialize, migrate or abandon notification state. Use the absolute launcher path below if your local bin directory is not on PATH. Leave login startup disabled until state admission and a normal launch have succeeded; manage login startup from the application's Settings thereafter. Existing autostart entries are not removed by a plain installation. The older installer `--enable-autostart` option writes a desktop entry directly; prefer the application's managed setting. Do not overwrite an unrelated autostart entry.
+
+### First run and state admission
+
+With all monitor processes stopped:
 
 ```bash
-./install.sh --enable-autostart
+"$HOME/.local/bin/space-weather-monitor" --state-status
 ```
 
-Existing configuration and state remain under their XDG paths. Installing without `--enable-autostart` does not recreate a removed autostart entry.
+This prints JSON with `status`, `sha256`, `exposure`, `uncertain_episode` and `detail`. Inspection acquires the canonical state lock and may create its directory and lock file. Read the status field, not just the command exit code.
 
-Launch:
+| Status | Action |
+| --- | --- |
+| `missing` | Explicitly initialize only if this is genuinely a new installation. |
+| `legacy` | Back up the exact legacy bytes and migrate only after stopping the old writer. |
+| `valid` | Review exposure and uncertainty; no initialization or migration is needed. |
+| `invalid` or `io_error` | Stop and investigate or restore a verified compatible backup. Do not discard state. |
+
+For a genuinely new installation:
 
 ```bash
-space-weather-monitor
+"$HOME/.local/bin/space-weather-monitor" --initialize-state
 ```
 
-Open the standalone read-only history viewer from its separate desktop launcher
-or run:
+For an existing legacy state, substitute the exact SHA-256 printed by the preceding inspection (64 hexadecimal characters):
 
 ```bash
-kp-history-sidecar
+"$HOME/.local/bin/space-weather-monitor" --migrate-state SHA256 --legacy-stopped
 ```
 
-The viewer consumes the persisted Kp history journal written by Space Weather
-Monitor. It does not fetch NOAA data or act as another monitoring client.
+Migration preserves existing recognition and unrelated state fields. The old writer does not honor the new lock; the confirmation flag is not a process detector. Migration of a positive historical notification episode conservatively records unresolved exposure, even when acknowledged or inactive.
+
+### Unresolved notification exposure
+
+A valid state may contain a non-null exposure or uncertain episode. Uncertain ownership fences notification delivery; it is not proof that a previous popup has disappeared. Do not guess notification IDs, delete the lock file, clear state or launch an older writer against migrated state. If a historical exposure cannot be safely reconciled and you explicitly accept the residual risk of duplicate or still-visible notifications, inspect the stopped state again and use its exact **current** SHA-256:
+
+```bash
+"$HOME/.local/bin/space-weather-monitor" --abandon-exposure SHA256 --accept-residual-risk
+```
+
+Abandonment is an explicit recorded decision, not proven popup retirement. It preserves the episode and acknowledgment and clears the exposure and delivery-uncertainty fields. It must not be an automatic upgrade step. Verify the resulting admission with `--state-status`.
+
+### Launch
+
+From your normal graphical desktop session, with its session D-Bus available:
+
+```bash
+"$HOME/.local/bin/space-weather-monitor"
+```
+
+Normal monitoring requires valid state and exclusive state-path ownership. The history viewer is a separate read-only application, invoked from its desktop launcher or:
+
+```bash
+"$HOME/.local/bin/kp-history-sidecar"
+```
+
+It reads the persisted journal without fetching NOAA or acting as a second monitor.
+
+### Rollback
+
+Stop the monitor and history viewer before rollback. Do not simply start the legacy executable against migrated state: it may discard new exposure fields. Preserve the current state, configuration, history and abandonment evidence before restoring any older package. Review how to reconcile intervening observations and notification recognition with the verified pre-upgrade backup. Do not blindly overwrite new history or replay alerts. A rollback of the package alone is insufficient.
+
+## Desktop verification
+
+From the graphical session, with the normal monitor closed for a straightforward test:
+
+```bash
+"$HOME/.local/bin/space-weather-monitor" --shutdown-smoke-test
+"$HOME/.local/bin/space-weather-monitor" --settings-smoke-test
+```
+
+These separate application IDs use temporary XDG config, state, data and cache directories and do not fetch NOAA or publish manual outputs. The shutdown test must emit `SHUTDOWN_SMOKE_TEST=PASS`; the settings test must emit `SETTINGS_SMOKE_TEST=PASS`, following its control and persistence checks. Quit explicitly via panel Quit, Ctrl+Q, Ctrl+C in the launch terminal, or SIGTERM. Title-bar close hides the window when a usable panel icon exists. A failed retirement is not a successful shutdown.
+
+For live network diagnostics (does not start GTK, makes NOAA requests):
+
+```bash
+"$HOME/.local/bin/space-weather-monitor" --diagnose
+```
 
 ## Local files
+
+Default paths, subject to XDG overrides:
 
 ```text
 ~/.config/space-weather-monitor/config.json
 ~/.local/state/space-weather-monitor/state.json
+~/.local/state/space-weather-monitor/state.json.lock
 ~/.local/state/space-weather-monitor/kp_history.jsonl
 ~/.local/share/space-weather-monitor/
 ~/.local/bin/space-weather-monitor
 ~/.local/bin/kp-history-sidecar
 ~/.local/share/applications/space-weather-monitor.desktop
 ~/.local/share/applications/kp-history-sidecar.desktop
+~/.config/autostart/space-weather-monitor.desktop
 ```
+
+The state lock inode is persistent; normal process exit releases the kernel lock, not the file itself.
 
 ## Uninstall
 
-Retain configuration and state:
+Stop both applications first. To retain configuration, state and history:
 
 ```bash
 ./uninstall.sh
 ```
 
-Remove configuration and state as well:
-
-```bash
-./uninstall.sh --purge
-```
+The optional `--purge` argument also deletes the local configuration and state directory, including history. Back up all records before intentionally purging.
 
 ## Current boundary
 
-Version 0.1 intentionally excludes IMF/Bz, solar-wind speed and density, aurora visibility modeling, location-aware night/cloud evaluation, and flight-safety assertions. Kp and NOAA geomagnetic products are displayed as situational information, not as a substitute for aircraft, GNSS, or operator guidance.
+This utility excludes IMF/Bz, solar-wind modeling, aurora visibility modeling, local sky/cloud evaluation and flight-safety assertions. Kp and NOAA geomagnetic products are situational information, not a substitute for aircraft, GNSS or operator guidance.

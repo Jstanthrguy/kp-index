@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import signal
+import sys
 import threading
+from time import monotonic
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -11,7 +13,6 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from .alert_engine import AlertEngine
 from .appearance import (
     APPEARANCE_PALETTE_KEY,
     GRADIENT_CHOICES,
@@ -21,13 +22,13 @@ from .appearance import (
     build_appearance_state,
 )
 from .autostart import synchronize_autostart
-from .config import load_config, load_state, save_config, save_state
+from .config import load_config, save_config
 from .history import KpHistoryJournal
 from .landing_page import build_landing_page_state
 from .landing_page_view import LandingPageView
 from .models import GeomagneticOutlookDay, SpaceWeatherSnapshot
 from .noaa_client import NoaaClient, active_warning_max, forecast_max, observed_max
-from .notifiers import Notifier
+from .operational_outputs import FAILURE_STATUSES
 from .panel import PanelAdapter
 from .util import kp_to_g_level, parse_noaa_datetime, utc_now
 
@@ -503,7 +504,10 @@ class DetailsDialog(Gtk.Dialog):
 
 
 class MonitorWindow(Gtk.ApplicationWindow):
-    def __init__(self, application: Gtk.Application, start_monitoring: bool = True) -> None:
+    def __init__(self, application: Gtk.Application, start_monitoring: bool = True,
+                 *, output_factory=None) -> None:
+        if not callable(output_factory):
+            raise RuntimeError("Qualified operational output factory required")
         super().__init__(application=application, title="Space Weather Monitor")
         self.set_default_size(640, 700)
         self.set_size_request(480, 520)
@@ -511,12 +515,9 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
         self.config = load_config()
         self.appearance_state = build_appearance_state(self.config)
-        self.state = load_state()
         self.client = NoaaClient(int(self.config["network_timeout_seconds"]))
-        self.engine = AlertEngine(self.config, self.state)
-        self.notifier = Notifier(self.config, self.state)
-        if hasattr(self.notifier, "set_acknowledgment_callback"):
-            self.notifier.set_acknowledgment_callback(self._persist_notification_acknowledgment)
+        self.outputs = output_factory(self.config)
+        self._application_owner = application
         self.history = KpHistoryJournal()
         self.snapshot: SpaceWeatherSnapshot | None = None
         self.last_check_completed_at_utc: datetime | None = None
@@ -528,8 +529,15 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._timer_id: int | None = None
         self._status_timer_id: int | None = None
         self._initial_refresh_id: int | None = None
+        self._output_timer_id: int | None = None
+        self._shutdown_deadline: float | None = None
+        self._shutdown_finished = False
+        self._window_destroyed = False
+        self._manual_pending = {}
+        self._manual_error_dialog = None
         self._poll_thread: threading.Thread | None = None
         self._start_monitoring = bool(start_monitoring)
+        self._smoke_mode = not self._start_monitoring
 
         self.connect("delete-event", self._on_delete_event)
         self.connect("destroy", self._on_destroy)
@@ -543,6 +551,9 @@ class MonitorWindow(Gtk.ApplicationWindow):
             on_open_history=self._open_history_viewer,
             on_quit=self._quit_from_panel,
         )
+        self.outputs.start()
+        self._schedule_output_timer()
+        self._update_mute_button()
         if self._start_monitoring:
             self._schedule_timer()
             self._schedule_status_timer()
@@ -586,6 +597,37 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self._status_timer_tick,
         )
 
+    def _schedule_output_timer(self) -> None:
+        if self._output_timer_id is None and not self._shutdown_finished:
+            self._output_timer_id = GLib.timeout_add(50, self._output_tick)
+
+    def _output_tick(self) -> bool:
+        if self._shutdown_finished:
+            self._output_timer_id = None
+            return False
+        self.outputs.pump()
+        if self._closing:
+            complete = self.outputs.shutdown_complete
+            now = monotonic()
+            if complete or now >= self._shutdown_deadline:
+                self._output_timer_id = None
+                self._finish_shutdown(complete and now <= self._shutdown_deadline
+                                      and not self.outputs.shutdown_overrun)
+                return False
+            return True
+        self._sync_output_health()
+        self._collect_manual_results()
+        return True
+
+    def _sync_output_health(self) -> None:
+        if self._closing:
+            return
+        failures = self.outputs.failures
+        if failures != self._retained_output_failures:
+            self._retained_output_failures = failures
+            if self.snapshot is not None:
+                self._render(self.snapshot, failures)
+
     def _remove_source(self, attribute: str) -> None:
         source_id = getattr(self, attribute)
         if source_id is not None:
@@ -626,7 +668,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
     def refresh(self, manual: bool = False) -> None:
         if (
-            self._closing
+            getattr(self, "_smoke_mode", False)
+            or self._closing
             or self._poll_in_progress
             or (self._monitoring_paused and not manual)
         ):
@@ -660,14 +703,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self.landing_page_view.set_refresh_in_progress(False)
         self._manual_refresh_in_progress = False
         self.snapshot = snapshot
-        events = self.engine.update(snapshot)
-        failures: list[str] = []
-        if hasattr(self.notifier, "sync_episode"):
-            failures.extend(self.notifier.sync_episode())
-        for event in events:
-            failures.extend(self.notifier.deliver(event))
-        self._retained_output_failures = tuple(failures)
-        save_state(self.state)
+        plan = self.outputs.recognize(snapshot)
+        self._retained_output_failures = self.outputs.failures
         self._render(snapshot, self._retained_output_failures)
         self._update_mute_button()
 
@@ -680,6 +717,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
                 # impair the operational snapshot path.
                 pass
 
+        self.outputs.admit(plan)
+        self._sync_output_health()
         return False
 
     def _render(
@@ -736,7 +775,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.present()
 
     def _open_history_viewer(self) -> None:
-        if self._closing:
+        if self._closing or getattr(self, "_smoke_mode", False):
             return
         app_info = Gio.DesktopAppInfo.new("kp-history-sidecar.desktop")
         if app_info is None:
@@ -791,47 +830,47 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self.refresh()
 
     def _on_destroy(self, *_args) -> None:
-        application = self.get_application()
-        self._prepare_shutdown()
-        if application is not None:
-            application.quit()
-
-    def _persist_notification_acknowledgment(self) -> None:
-        if self._closing:
-            return
-        try:
-            save_state(self.state)
-        except OSError as exc:
-            # Preserve the in-memory ACK; expose a persistence failure.
-            self._retained_output_failures += (
-                f"Kp notification acknowledgment not saved: {exc}",
-            )
+        self._window_destroyed = True
+        # Unexpected destruction must not abandon the output owner or use
+        # destroyed widgets. Keep the application held until the bounded drain.
+        if not self._shutdown_finished:
+            self._prepare_shutdown()
 
     def _prepare_shutdown(self) -> None:
         if self._closing:
             return
         self._closing = True
+        self._shutdown_deadline = monotonic() + 5.0
+        self._application_owner._output_shutdown_in_progress = True
+        self._application_owner.hold()
         self._remove_source("_initial_refresh_id")
         self._remove_source("_timer_id")
         self._remove_source("_status_timer_id")
         self._manual_refresh_in_progress = False
+        self._manual_pending.clear()
+        if self._manual_error_dialog is not None:
+            self._manual_error_dialog.destroy()
+            self._manual_error_dialog = None
         self._panel.close()
-        notifier = getattr(self, "notifier", None)
-        if notifier is not None and hasattr(notifier, "shutdown"):
-            notifier.shutdown()
-        try:
-            save_state(self.state)
-        except OSError:
-            # Shutdown must not be blocked by a state-file failure.
-            pass
+        self.outputs.begin_shutdown(deadline=self._shutdown_deadline)
+        self._schedule_output_timer()
 
     def request_shutdown(self) -> None:
-        application = self.get_application()
-        if not self._closing:
-            self._prepare_shutdown()
+        self._prepare_shutdown()
+
+    def _finish_shutdown(self, complete: bool) -> None:
+        if self._shutdown_finished:
+            return
+        self._shutdown_finished = True
+        application = self._application_owner
+        application._output_shutdown_passed = complete
+        if not complete:
+            print("Output shutdown retirement unconfirmed", file=sys.stderr, flush=True)
+        if not self._window_destroyed:
             self.destroy()
-        if application is not None:
-            application.quit()
+        application._output_shutdown_in_progress = False
+        application.release()
+        application.quit()
 
     @staticmethod
     def _format_interval(start_utc, end_utc) -> str:
@@ -857,10 +896,12 @@ class MonitorWindow(Gtk.ApplicationWindow):
         dialog.destroy()
 
     def _open_settings(self, *_args) -> None:
+        if self._closing:
+            return
         dialog = SettingsDialog(self, self.config)
         while True:
             response = dialog.run()
-            if response not in (Gtk.ResponseType.APPLY, Gtk.ResponseType.OK):
+            if response not in (Gtk.ResponseType.APPLY, Gtk.ResponseType.OK) or self._closing:
                 break
             try:
                 updated = dialog.result()
@@ -874,6 +915,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
         dialog.destroy()
 
     def _apply_settings(self, updated: dict[str, Any]) -> None:
+        if self._closing:
+            raise OSError("Application closing")
         previous_autostart = bool(self.config.get("autostart_enabled", False))
         requested_autostart = bool(updated.get("autostart_enabled", False))
         autostart_changed = requested_autostart != previous_autostart
@@ -895,8 +938,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.appearance_state = build_appearance_state(self.config)
         self.landing_page_view.set_appearance(self.appearance_state)
         self.client = NoaaClient(int(self.config["network_timeout_seconds"]))
-        self.engine.config = self.config
-        self.notifier.config = self.config
+        self.outputs.update_config(self.config)
+        self._sync_output_health()
         self.set_keep_above(bool(self.config.get("always_on_top", True)))
         if self._start_monitoring:
             self._schedule_timer()
@@ -905,23 +948,24 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self._update_mute_button()
 
     def _toggle_mute(self, *_args) -> None:
+        if self._closing:
+            return
         now = utc_now()
-        muted_until = self.state.get("muted_until")
+        state = self.outputs.state
+        muted_until = state.get("muted_until")
+        currently_muted = False
         if muted_until:
             try:
-                if now < parse_noaa_datetime(str(muted_until)):
-                    self.state["muted_until"] = None
-                else:
-                    self.state["muted_until"] = (now + timedelta(hours=1)).isoformat()
+                currently_muted = now < parse_noaa_datetime(str(muted_until))
             except ValueError:
-                self.state["muted_until"] = (now + timedelta(hours=1)).isoformat()
-        else:
-            self.state["muted_until"] = (now + timedelta(hours=1)).isoformat()
-        save_state(self.state)
+                pass
+        state["muted_until"] = None if currently_muted else (now + timedelta(hours=1)).isoformat()
+        self.outputs.persist_recognition(state, revision=self.outputs.revision)
         self._update_mute_button()
+        self._sync_output_health()
 
     def _update_mute_button(self) -> None:
-        muted_until = self.state.get("muted_until")
+        muted_until = self.outputs.state.get("muted_until")
         if muted_until:
             try:
                 until = parse_noaa_datetime(str(muted_until))
@@ -932,40 +976,51 @@ class MonitorWindow(Gtk.ApplicationWindow):
                     return
             except ValueError:
                 pass
-        self.state["muted_until"] = None
         self.landing_page_view.set_mute_label("Mute 1 hour")
 
     def _test_notification(self, *_args) -> None:
-        from .models import AlertEvent
-
-        event = AlertEvent(
-            kind="test",
-            title="Space Weather Monitor test",
-            body="Desktop notifications are working.",
-            allow_notification=True,
-        )
-        original = self.config["notifications_enabled"]
-        self.config["notifications_enabled"] = True
-        failures = self.notifier.deliver(event, bypass_suppression=True)
-        self.config["notifications_enabled"] = original
-        if failures:
-            self._show_error("Notification test failed", "; ".join(failures))
+        self._submit_manual("notification")
 
     def _test_speech(self, *_args) -> None:
-        from .models import AlertEvent
+        self._submit_manual("speech")
 
-        event = AlertEvent(
-            kind="test",
-            title="Space weather monitor test",
-            body="Spoken alerts are working.",
-            allow_speech=True,
+    def _submit_manual(self, channel: str) -> None:
+        if self._closing or getattr(self, "_smoke_mode", False):
+            return
+        self._collect_manual_results()
+        identity = self.outputs.manual(channel)
+        if identity is not None:
+            self._manual_pending[identity] = channel
+        self._collect_manual_results()
+        self._sync_output_health()
+
+    def _collect_manual_results(self) -> None:
+        if self._closing:
+            return
+        for result in self.outputs.results:
+            channel = self._manual_pending.pop(result.identity, None)
+            if channel is not None and result.status in FAILURE_STATUSES | {"cancelled", "suppressed"}:
+                self._show_manual_failure(f"{channel.capitalize()} test failed",
+                                          result.diagnostic or result.status)
+
+    def _show_manual_failure(self, title: str, detail: str) -> None:
+        # One nonmodal error surface; no nested GTK loop or unbounded dialogs.
+        if self._manual_error_dialog is not None:
+            self._manual_error_dialog.destroy()
+        message = Gtk.MessageDialog(
+            transient_for=self, modal=False, destroy_with_parent=True,
+            message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+            text=title,
         )
-        original = self.config["speech_enabled"]
-        self.config["speech_enabled"] = True
-        failures = self.notifier.deliver(event, bypass_suppression=True)
-        self.config["speech_enabled"] = original
-        if failures:
-            self._show_error("Speech test failed", "; ".join(failures))
+        message.format_secondary_text(detail)
+        message.connect("response", lambda dialog, _response: dialog.destroy())
+        message.connect("destroy", self._manual_dialog_destroyed)
+        self._manual_error_dialog = message
+        message.show_all()
+
+    def _manual_dialog_destroyed(self, dialog) -> None:
+        if self._manual_error_dialog is dialog:
+            self._manual_error_dialog = None
 
     def _show_error(self, title: str, detail: str) -> None:
         message = Gtk.MessageDialog(
@@ -981,7 +1036,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
 
 class SpaceWeatherApplication(Gtk.Application):
-    def __init__(self, shutdown_smoke_test: bool = False, settings_smoke_test: bool = False) -> None:
+    def __init__(self, shutdown_smoke_test: bool = False, settings_smoke_test: bool = False,
+                 *, output_factory=None) -> None:
         if settings_smoke_test:
             application_id = "local.james.SpaceWeatherMonitor.SettingsSmoke"
         elif shutdown_smoke_test:
@@ -989,6 +1045,9 @@ class SpaceWeatherApplication(Gtk.Application):
         else:
             application_id = "local.james.SpaceWeatherMonitor"
         super().__init__(application_id=application_id)
+        self._output_factory = output_factory
+        self._output_shutdown_passed = False
+        self._output_shutdown_in_progress = False
         self._shutdown_smoke_test = shutdown_smoke_test
         self._settings_smoke_test = settings_smoke_test
         self._smoke_test_scheduled = False
@@ -1000,6 +1059,24 @@ class SpaceWeatherApplication(Gtk.Application):
     @property
     def settings_smoke_test_passed(self) -> bool:
         return self._settings_smoke_test_passed
+
+    def run(self, argv=None):
+        # Never forward activation to a pre-existing application, which
+        # could be the nonparticipating legacy daily driver.
+        if not callable(self._output_factory):
+            print("Candidate startup blocked: qualified output bootstrap required",
+                  file=sys.stderr, flush=True)
+            return 2
+        try:
+            if not self.register(None) or self.get_is_remote():
+                print("Candidate startup refused: application registration not local",
+                      file=sys.stderr, flush=True)
+                return 2
+        except GLib.Error as exc:
+            print(f"Candidate registration failed: {exc}", file=sys.stderr, flush=True)
+            return 2
+        result = super().run(argv)
+        return result if result != 0 or self._output_shutdown_passed else 1
 
     def do_startup(self) -> None:
         Gtk.Application.do_startup(self)
@@ -1019,6 +1096,11 @@ class SpaceWeatherApplication(Gtk.Application):
                 self._signal_source_ids[signum] = source_id
 
     def do_activate(self) -> None:
+        if self._output_shutdown_in_progress:
+            return
+        if not callable(self._output_factory):
+            self.quit()
+            return
         window = next(
             (
                 candidate
@@ -1028,7 +1110,15 @@ class SpaceWeatherApplication(Gtk.Application):
             None,
         )
         if window is None:
-            window = MonitorWindow(self, start_monitoring=not self._settings_smoke_test)
+            try:
+                window = MonitorWindow(
+                    self, start_monitoring=not (self._settings_smoke_test or self._shutdown_smoke_test),
+                    output_factory=self._output_factory)
+            except Exception as exc:
+                print(f"Candidate activation failed: {type(exc).__name__}: {exc}",
+                      file=sys.stderr, flush=True)
+                self.quit()
+                return
             start_hidden = bool(window.config.get("start_hidden_in_panel", False))
             if start_hidden and not (
                 self._shutdown_smoke_test or self._settings_smoke_test
@@ -1215,6 +1305,8 @@ class SpaceWeatherApplication(Gtk.Application):
         return False
 
     def request_quit(self) -> None:
+        if self._output_shutdown_in_progress:
+            return
         windows = list(self.get_windows())
         if windows:
             for window in windows:
@@ -1238,8 +1330,8 @@ class SpaceWeatherApplication(Gtk.Application):
             except (TypeError, ValueError):
                 pass
         self._signal_source_ids.clear()
-        if self._shutdown_smoke_test:
+        if self._shutdown_smoke_test and self._output_shutdown_passed:
             print("SHUTDOWN_SMOKE_TEST=PASS", flush=True)
-        if self._settings_smoke_test and self._settings_smoke_test_passed:
+        if self._settings_smoke_test and self._settings_smoke_test_passed and self._output_shutdown_passed:
             print("SETTINGS_SMOKE_TEST=PASS", flush=True)
         Gtk.Application.do_shutdown(self)
