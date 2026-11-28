@@ -251,6 +251,17 @@ class HistoryVisualizationTests(unittest.TestCase):
         self.assertEqual([0.5, 0.75, 1.0], [p.normalized_x for p in state.points])
         self.assertEqual("observation_time_utc", state.x_axis_authority)
 
+    def test_marker_density_does_not_change_factual_points(self) -> None:
+        from space_weather_monitor.history_visualization import marker_scale
+
+        item = record()
+        recent = build_history_visualization((item,), preset="6h")
+        extended = build_history_visualization((item,), preset="27d")
+        self.assertGreater(marker_scale(recent, 800), marker_scale(extended, 800))
+        self.assertGreater(marker_scale(extended, 800), marker_scale(extended, 100))
+        self.assertEqual(recent.points[0].kp, extended.points[0].kp)
+        self.assertEqual(1, len(extended.points))
+
     def test_visual_scale_expands_and_retains_all_finite_stored_kp(self) -> None:
         state = build_history_visualization(
             (record(kp=-1e308), record(kp=1e308))

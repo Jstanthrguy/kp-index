@@ -412,7 +412,9 @@ class HistorySidecarContractTests(unittest.TestCase):
                 "72h",
                 "7d",
                 "14d",
+                "27d",
                 "30d",
+                "90d",
                 "6m",
                 "1y",
                 "3y",
@@ -435,7 +437,7 @@ class HistorySidecarContractTests(unittest.TestCase):
             self.sidecar_source,
         )
         self.assertIn(
-            "option in SHORT_TERM_HISTORY_PRESETS",
+            "self.navigation_anchor_utc = self._current_time_utc()",
             self.sidecar_source,
         )
         self.assertIn(
@@ -444,9 +446,10 @@ class HistorySidecarContractTests(unittest.TestCase):
         )
         self.assertNotIn("Gtk.Adjustment.new", self.sidecar_source)
         self.assertNotIn("Gtk.Scrollbar.new", self.sidecar_source)
-        self.assertNotIn('Gtk.Button(label="Latest")', self.sidecar_source)
-        self.assertNotIn("_on_time_adjustment_changed", self.sidecar_source)
-        self.assertNotIn("_on_latest_clicked", self.sidecar_source)
+        for control in ("Previous", "Next", "Present"):
+            self.assertIn(f'Gtk.Button(label="{control}")', self.sidecar_source)
+        self.assertIn("visible_journal_indices(state)", self.sidecar_source)
+        self.assertIn("navigation_end(", self.sidecar_source)
 
     def test_sidecar_present_anchor_uses_clock_without_polling_authority(self) -> None:
         calls = call_names(self.sidecar_tree)
@@ -497,6 +500,49 @@ class HistorySidecarContractTests(unittest.TestCase):
             "Available history:",
             self.sidecar_source,
         )
+
+    def test_history_table_sort_is_newest_first_and_typed(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from space_weather_monitor.history_sidecar import Gtk, _configure_history_sort
+
+        start = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        records = (
+            SimpleNamespace(observation_time_utc=start, kp=9.0, kp_class=9,
+                            g_level=5, record_disposition="AUTHORITY_REVISION",
+                            source_kind="three_hour_observed"),
+            SimpleNamespace(observation_time_utc=start + timedelta(hours=3),
+                            kp=2.0, kp_class=2, g_level=0,
+                            record_disposition="NEW_EFFECTIVE_OBSERVATION",
+                            source_kind="three_hour_current_estimated"),
+            SimpleNamespace(observation_time_utc=start + timedelta(hours=3),
+                            kp=10.0, kp_class=9, g_level=5,
+                            record_disposition="AUTHORITY_REVISION",
+                            source_kind="three_hour_observed"),
+        )
+        store = Gtk.ListStore(str, str, str, str, str, str, int)
+        _configure_history_sort(store, records)
+        def populate():
+            for index, record in enumerate(records):
+                store.append((record.observation_time_utc.isoformat(), "",
+                              str(record.kp), str(record.kp_class), "", "", index))
+        def indices():
+            return [row[6] for row in store]
+
+        populate()
+        self.assertEqual([2, 1, 0], indices())
+        store.set_sort_column_id(0, Gtk.SortType.ASCENDING)
+        self.assertEqual([0, 1, 2], indices())
+        store.set_sort_column_id(2, Gtk.SortType.ASCENDING)
+        self.assertEqual([1, 0, 2], indices())
+        store.set_sort_column_id(2, Gtk.SortType.DESCENDING)
+        self.assertEqual([2, 0, 1], indices())
+        store.clear()
+        populate()
+        self.assertEqual([2, 0, 1], indices())
+        store.set_sort_column_id(4, Gtk.SortType.ASCENDING)
+        self.assertEqual([1, 0, 2], indices())
+        self.assertEqual([9.0, 2.0, 10.0], [record.kp for record in records])
+        self.assertIn("column.set_sort_column_id(model_column)", self.sidecar_source)
 
     def test_sidecar_table_remains_independently_scrollable_and_journal_order(self) -> None:
         self.assertIn("Gtk.ScrolledWindow()", self.sidecar_source)

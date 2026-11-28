@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 — 2026-11-27
+
+- Add 27-day and 90-day history presets, adjacent interval navigation and return to present while preserving the 48-hour default.
+- Improve historical plot readability with density-sensitive markers, thin factual traces, UTC axis divisions and G1–G5 references.
+- Synchronize the journal table with the displayed interval; default to newest observation first and support typed, reversible column sorting with provenance retained.
+- Preserve all accepted journal records and coverage gaps without changing acquisition, alerts or persistence.
+- Qualify 832 offline tests and native GTK history rendering, navigation and column sorting; verify a targeted two-module deployment with the monitor left running.
+
 ## 0.2.0 — 2026-11-27
 
 - Add the operational landing page, appearance settings, panel residency and checked-age semantics.

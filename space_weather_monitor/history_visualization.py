@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import calendar
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Sequence
 
@@ -25,7 +25,9 @@ SHORT_TERM_HISTORY_PRESETS = (
 HISTORY_PRESETS = SHORT_TERM_HISTORY_PRESETS + (
     "7d",
     "14d",
+    "27d",
     "30d",
+    "90d",
     "6m",
     "1y",
     "3y",
@@ -44,7 +46,9 @@ _FIXED_PRESET_DURATIONS = {
     "72h": timedelta(hours=72),
     "7d": timedelta(days=7),
     "14d": timedelta(days=14),
+    "27d": timedelta(days=27),
     "30d": timedelta(days=30),
+    "90d": timedelta(days=90),
 }
 
 _CALENDAR_PRESET_MONTHS = {
@@ -161,6 +165,69 @@ def viewport_end_for_start(
         viewport_start_utc,
         _CALENDAR_PRESET_MONTHS[preset],
     )
+
+
+def navigation_end(anchor_utc: datetime, preset: str, pages_back: int) -> datetime:
+    """Page from a fixed present anchor using contiguous calendar boundaries."""
+    _require_preset(preset)
+    if pages_back < 0:
+        raise ValueError("negative history page")
+    fixed = _FIXED_PRESET_DURATIONS.get(preset)
+    if fixed is not None:
+        return anchor_utc - pages_back * fixed
+    end = anchor_utc
+    for _ in range(pages_back):
+        end = viewport_start_for_end(end, preset)
+    return end
+
+
+def history_axis_ticks(
+    start: datetime, end: datetime, plot_width: float,
+) -> tuple[tuple[float, str], ...]:
+    """Interior UTC ticks, aligned to clock or calendar boundaries."""
+    if end <= start:
+        return ()
+    target = max(2, int(plot_width / 110))
+    span = end - start
+    ticks: list[tuple[float, str]] = []
+    if span <= timedelta(days=120):
+        steps = (1, 2, 3, 6, 12, 24, 48, 72, 168, 336, 672, 1344, 2016)
+        step = timedelta(hours=next(
+            h for h in steps if timedelta(hours=h) >= span / target
+        ))
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        tick = epoch + ((start - epoch) // step + 1) * step
+        pattern = "%m-%d %H:%M" if step < timedelta(days=1) else "%Y-%m-%d"
+        while tick < end:
+            ticks.append((_time_coordinate(tick, start, end), tick.strftime(pattern)))
+            tick += step
+    else:
+        months = span.days / 30.44
+        stride = next((n for n in (1, 2, 3, 6, 12, 24, 60, 120)
+                       if n >= months / target), 120)
+        first = datetime(start.year, start.month, 1, tzinfo=timezone.utc)
+        tick = _shift_calendar_months(first, 1)
+        while tick < end:
+            ticks.append((_time_coordinate(tick, start, end), tick.strftime("%Y-%m")))
+            tick = _shift_calendar_months(tick, stride)
+    return tuple(ticks)
+
+
+def visible_journal_indices(state: HistoryVisualizationState) -> tuple[int, ...]:
+    """Keep original journal order and exact record identity within the plot."""
+    return tuple(sorted(point.original_journal_index for point in state.points))
+
+
+def marker_scale(state: HistoryVisualizationState, plot_width: float) -> float:
+    """Shrink markers based on unique-time density and viewport duration."""
+    if not state.points:
+        return 1.0
+    count = len({point.observation_time_utc for point in state.points})
+    spacing = plot_width / max(1, count)
+    if state.viewport_start_utc is not None and state.viewport_end_utc is not None:
+        periods = (state.viewport_end_utc - state.viewport_start_utc) / timedelta(hours=3)
+        spacing = min(spacing, plot_width / max(1, periods))
+    return max(0.12, min(0.65, spacing / 24.0))
 
 
 def history_preset_available(

@@ -1,4 +1,4 @@
-# Space Weather Monitor 0.2.0
+# Space Weather Monitor 0.2.1
 
 Kp Index is a local GTK 3 desktop utility for Debian/XFCE that monitors NOAA SWPC planetary Kp and geomagnetic messages. No account or cloud service is required.
 
@@ -9,7 +9,7 @@ Kp Index is a local GTK 3 desktop utility for Debian/XFCE that monitors NOAA SWP
 - Independent visual, desktop-notification and speech thresholds; configurable re-arm, repeat, quiet hours, mute and official-message handling.
 - Asynchronous notification and audio delivery, same-episode notification replacement, acknowledgment and escalation tracking, durable notification exposure protection and bounded shutdown.
 - Panel residency with pause, resume, check now, history and explicit quit; configurable appearance and login startup.
-- Read-only history viewer with present-anchored 6, 12, 24, 48 and 72 hour windows (48 hours by default). Observation gaps are not filled or interpolated.
+- Read-only history viewer with a 48-hour default, additional 6/12/24/72-hour, 7/14/27/30/90-day, calendar-based and All views, interval navigation, and sortable journal details. Observation gaps are not filled or interpolated.
 - Local configuration, recognition state and history; offline tests and NOAA connectivity diagnostics.
 
 ## NOAA sources
@@ -45,7 +45,7 @@ sha256sum --strict -c SHA256SUMS
 PYTHONDONTWRITEBYTECODE=1 ./run-tests.sh
 ```
 
-Version 0.2.0 was qualified with 826 offline tests. Native GTK, D-Bus notification replacement/dismissal and audio backends were separately exercised on Debian 12/XFCE. These checks do not establish compatibility with every desktop or notification daemon.
+Version 0.2.1 was qualified with 832 offline tests and native GTK history rendering, navigation and sorting checks. Version 0.2.0 was qualified with 826 offline tests. Native GTK, D-Bus notification replacement/dismissal and audio backends were separately exercised on Debian 12/XFCE. These checks do not establish compatibility with every desktop or notification daemon.
 
 ## Install or upgrade
 
@@ -114,7 +114,9 @@ Normal monitoring requires valid state and exclusive state-path ownership. The h
 "$HOME/.local/bin/kp-history-sidecar"
 ```
 
-It reads the persisted journal without fetching NOAA or acting as a second monitor.
+It reads the persisted journal without fetching NOAA or acting as a second monitor. Named intervals initially end at the present UTC time; Previous and Next move through adjacent intervals, and Present returns to the current interval without rereading the journal. Reopen the viewer to read newly persisted records. Longer presets are enabled when the retained history supports them.
+
+The 27-day view is a fixed 648-hour observational window, not an analytical or predictive solar-cycle model. The All view includes every accepted record. The table follows the selected interval and defaults to newest observation first; click column headers to change or reverse sorting. Sorting affects only the table, not the chronological graph or the persisted journal. Authority revisions and provisional records retain their provenance, and missing accepted three-hour periods are not bridged.
 
 ### Rollback
 

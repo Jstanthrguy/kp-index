@@ -15,6 +15,9 @@ from space_weather_monitor.history_visualization import (
     HISTORY_VIEW_OPTIONS,
     build_history_visualization,
     history_preset_available,
+    navigation_end,
+    history_axis_ticks,
+    visible_journal_indices,
     viewport_end_for_start,
     viewport_start_for_end,
 )
@@ -66,7 +69,9 @@ class HistoryViewportTests(unittest.TestCase):
                 "72h",
                 "7d",
                 "14d",
+                "27d",
                 "30d",
+                "90d",
                 "6m",
                 "1y",
                 "3y",
@@ -87,7 +92,9 @@ class HistoryViewportTests(unittest.TestCase):
             "72h": timedelta(hours=72),
             "7d": timedelta(days=7),
             "14d": timedelta(days=14),
+            "27d": timedelta(days=27),
             "30d": timedelta(days=30),
+            "90d": timedelta(days=90),
         }
 
         for preset, duration in expected.items():
@@ -98,6 +105,43 @@ class HistoryViewportTests(unittest.TestCase):
                     end,
                     viewport_end_for_start(start, preset),
                 )
+
+    def test_27_day_navigation_is_exact_and_reversible(self) -> None:
+        anchor = datetime(2026, 11, 27, 17, 45, tzinfo=UTC)
+        self.assertEqual(anchor - timedelta(hours=648), navigation_end(anchor, "27d", 1))
+        self.assertEqual(anchor - timedelta(days=54), navigation_end(anchor, "27d", 2))
+        self.assertEqual(anchor, navigation_end(anchor, "27d", 0))
+        with self.assertRaises(ValueError):
+            navigation_end(anchor, "27d", -1)
+
+    def test_calendar_navigation_is_contiguous_and_reversible(self) -> None:
+        anchor = datetime(2026, 8, 31, 3, tzinfo=UTC)
+        self.assertEqual(datetime(2026, 2, 28, 3, tzinfo=UTC), navigation_end(anchor, "6m", 1))
+        self.assertEqual(datetime(2025, 8, 28, 3, tzinfo=UTC), navigation_end(anchor, "6m", 2))
+        self.assertEqual(navigation_end(anchor, "6m", 2),
+                         viewport_start_for_end(navigation_end(anchor, "6m", 1), "6m"))
+        self.assertEqual(anchor, navigation_end(anchor, "6m", 0))
+
+    def test_axis_ticks_are_interior_and_ordered(self) -> None:
+        end = datetime(2026, 11, 27, 17, 45, tzinfo=UTC)
+        for preset in HISTORY_PRESETS:
+            with self.subTest(preset=preset):
+                ticks = history_axis_ticks(viewport_start_for_end(end, preset), end, 800)
+                self.assertTrue(ticks)
+                self.assertTrue(all(0 < x < 1 for x, _ in ticks))
+                self.assertEqual(sorted(ticks), list(ticks))
+        self.assertEqual((), history_axis_ticks(end, end, 800))
+        self.assertTrue(history_axis_ticks(end - timedelta(days=120), end, 10))
+
+    def test_interval_table_indices_keep_journal_order(self) -> None:
+        end = datetime(2026, 11, 27, tzinfo=UTC)
+        records = (record(end), record(end - timedelta(days=30)),
+                   record(end - timedelta(days=1)), record(end))
+        state = build_history_visualization(records, preset="27d", viewport_end_utc=end)
+        self.assertEqual((0, 2, 3), visible_journal_indices(state))
+        self.assertEqual((0, 1, 2, 3), visible_journal_indices(
+            build_history_visualization(records, preset="All")
+        ))
 
     def test_calendar_presets_are_deterministic(self) -> None:
         end = datetime(2026, 8, 15, 3, tzinfo=UTC)

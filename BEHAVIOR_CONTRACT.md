@@ -1,4 +1,4 @@
-# Space Weather Monitor 0.2.0 — Behavior Contract
+# Space Weather Monitor 0.2.1 — Behavior Contract
 
 ## Authority boundaries
 
@@ -57,6 +57,14 @@
 - New official messages are deduplicated by product ID and issue timestamp.
 - Muting suppresses notification, speech, and optional sound while monitoring continues.
 - Quiet hours can suppress desktop notifications and speech independently.
+
+## Historical presentation
+
+- The independent history viewer reads a journal snapshot without modifying records or operational state. Reopening the viewer reads the latest persisted journal.
+- The 48-hour view remains the default. Named intervals initially use the present UTC endpoint, and navigation preserves adjacent interval boundaries. The 27-day preset is exactly 648 hours; it does not imply an exact solar rotation period.
+- Render factual values and authority revisions with density-sensitive markers, UTC divisions and a standard Kp 0–9 scale (expanded for anomalous stored values rather than clipping them). Missing three-hour periods remain disconnected.
+- The table follows the selected interval and initially sorts newest observations first, with journal index resolving equal timestamps. Column sorting is presentation-only; All exposes every accepted record and record selection preserves provenance.
+- No new acquisition, interpolation, averaging, alert behavior, predictive analysis or archival policy is introduced.
 
 ## Settings organization
 
