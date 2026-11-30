@@ -230,40 +230,102 @@ class PanelResidencyLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(32, window._timer_id)
 
-    def test_start_hidden_falls_back_to_visible_when_panel_is_unusable(self) -> None:
+    def _startup_visibility_fixture(self, *, usable=False, visible=False, closing=False):
         application = SimpleNamespace(_initial_visibility_source_id=77)
         window = SimpleNamespace(
-            _closing=False,
-            get_visible=Mock(return_value=False),
-            _panel=SimpleNamespace(is_usable=Mock(return_value=False)),
+            _closing=closing,
+            get_visible=Mock(return_value=visible),
+            _panel=SimpleNamespace(is_usable=Mock(return_value=usable)),
             present_existing=Mock(),
         )
+        return application, window
 
-        continuation = SpaceWeatherApplication._finish_initial_visibility(
-            application,
-            window,
-        )
+    def test_start_hidden_retries_until_panel_becomes_usable(self) -> None:
+        application, window = self._startup_visibility_fixture()
+        deadline = 115.0
+        with patch("space_weather_monitor.app.monotonic", return_value=100.25):
+            self.assertTrue(SpaceWeatherApplication._finish_initial_visibility(
+                application, window, deadline))
+        self.assertEqual(77, application._initial_visibility_source_id)
+        window.present_existing.assert_not_called()
+        with patch("space_weather_monitor.app.monotonic", return_value=114.75):
+            self.assertTrue(SpaceWeatherApplication._finish_initial_visibility(
+                application, window, deadline))
+        window._panel.is_usable.return_value = True
+        self.assertFalse(SpaceWeatherApplication._finish_initial_visibility(
+            application, window, deadline))
+        self.assertIsNone(application._initial_visibility_source_id)
+        window.present_existing.assert_not_called()
 
-        self.assertFalse(continuation)
+    def test_start_hidden_falls_back_at_deadline_when_panel_is_unusable(self) -> None:
+        application, window = self._startup_visibility_fixture()
+        with patch("space_weather_monitor.app.monotonic", return_value=115.0):
+            self.assertFalse(SpaceWeatherApplication._finish_initial_visibility(
+                application, window, 115.0))
         self.assertIsNone(application._initial_visibility_source_id)
         window.present_existing.assert_called_once_with()
 
-    def test_start_hidden_remains_hidden_only_with_usable_panel(self) -> None:
-        application = SimpleNamespace(_initial_visibility_source_id=77)
-        window = SimpleNamespace(
-            _closing=False,
-            get_visible=Mock(return_value=False),
-            _panel=SimpleNamespace(is_usable=Mock(return_value=True)),
-            present_existing=Mock(),
-        )
-
-        continuation = SpaceWeatherApplication._finish_initial_visibility(
-            application,
-            window,
-        )
-
-        self.assertFalse(continuation)
+    def test_start_hidden_remains_hidden_with_immediately_usable_panel(self) -> None:
+        application, window = self._startup_visibility_fixture(usable=True)
+        self.assertFalse(SpaceWeatherApplication._finish_initial_visibility(
+            application, window, 115.0))
+        self.assertIsNone(application._initial_visibility_source_id)
         window.present_existing.assert_not_called()
+
+    def test_start_hidden_accepts_usable_panel_at_deadline(self) -> None:
+        application, window = self._startup_visibility_fixture(usable=True)
+        with patch("space_weather_monitor.app.monotonic", return_value=115.0):
+            self.assertFalse(SpaceWeatherApplication._finish_initial_visibility(
+                application, window, 115.0))
+        self.assertIsNone(application._initial_visibility_source_id)
+        window.present_existing.assert_not_called()
+
+    def test_startup_visibility_retry_respects_manual_open_and_shutdown(self) -> None:
+        for state in ({"visible": True}, {"closing": True}):
+            with self.subTest(state=state):
+                application, window = self._startup_visibility_fixture(**state)
+                self.assertFalse(SpaceWeatherApplication._finish_initial_visibility(
+                    application, window, 115.0))
+                self.assertIsNone(application._initial_visibility_source_id)
+                window._panel.is_usable.assert_not_called()
+                window.present_existing.assert_not_called()
+
+    def test_startup_visibility_uses_bounded_timer(self) -> None:
+        application = SimpleNamespace(
+            _output_shutdown_in_progress=False,
+            _output_factory=Mock(),
+            _shutdown_smoke_test=False,
+            _settings_smoke_test=False,
+            get_windows=Mock(return_value=[]),
+            _finish_initial_visibility=Mock(),
+            _initial_visibility_source_id=None,
+        )
+        with patch("space_weather_monitor.app.MonitorWindow") as window_factory, \
+                patch("space_weather_monitor.app.monotonic", return_value=100.0), \
+                patch("space_weather_monitor.app.GLib.timeout_add", return_value=77) as timer:
+            window = window_factory.return_value
+            window.config = {"start_hidden_in_panel": True}
+            SpaceWeatherApplication.do_activate(application)
+            timer.assert_called_once_with(250, application._finish_initial_visibility, window, 115.0)
+            self.assertEqual(77, application._initial_visibility_source_id)
+            window.present_existing.assert_not_called()
+
+    def test_startup_visible_preference_does_not_wait_for_panel(self) -> None:
+        application = SimpleNamespace(
+            _output_shutdown_in_progress=False,
+            _output_factory=Mock(),
+            _shutdown_smoke_test=False,
+            _settings_smoke_test=False,
+            get_windows=Mock(return_value=[]),
+            _initial_visibility_source_id=None,
+        )
+        with patch("space_weather_monitor.app.MonitorWindow") as window_factory, \
+                patch("space_weather_monitor.app.GLib.timeout_add") as timer:
+            window = window_factory.return_value
+            window.config = {"start_hidden_in_panel": False}
+            SpaceWeatherApplication.do_activate(application)
+            timer.assert_not_called()
+            window.present_existing.assert_called_once_with()
 
 
 if __name__ == "__main__":

@@ -1123,10 +1123,13 @@ class SpaceWeatherApplication(Gtk.Application):
             if start_hidden and not (
                 self._shutdown_smoke_test or self._settings_smoke_test
             ):
+                # At login the tray can exist before it is ready to embed icons.
+                # Keep acquisition independent of this bounded visibility decision.
                 self._initial_visibility_source_id = GLib.timeout_add(
-                    500,
+                    250,
                     self._finish_initial_visibility,
                     window,
+                    monotonic() + 15.0,
                 )
             else:
                 window.present_existing()
@@ -1141,12 +1144,14 @@ class SpaceWeatherApplication(Gtk.Application):
             print("SETTINGS_SMOKE_TEST=WINDOW_STARTED", flush=True)
             GLib.timeout_add(250, self._open_settings_smoke_test)
 
-    def _finish_initial_visibility(self, window: MonitorWindow) -> bool:
-        self._initial_visibility_source_id = None
-        if window._closing or window.get_visible():
+    def _finish_initial_visibility(self, window: MonitorWindow, deadline: float) -> bool:
+        if window._closing or window.get_visible() or window._panel.is_usable():
+            self._initial_visibility_source_id = None
             return False
-        if not window._panel.is_usable():
-            window.present_existing()
+        if monotonic() < deadline:
+            return True
+        self._initial_visibility_source_id = None
+        window.present_existing()
         return False
 
     def _on_quit_action(self, *_args) -> None:

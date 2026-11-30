@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 — 2026-11-29
+
+- Fix a login startup race that could show the main window despite the start-hidden preference.
+- Check actual panel readiness every 250 ms for up to 15 seconds, retaining the visible fallback if no usable panel is established.
+- Preserve independent acquisition, existing alerting, history, configuration and shutdown behavior.
+- Qualify 837 offline tests, targeted live deployment and an operator-verified clean T580/XFCE reboot.
+
 ## 0.2.1 — 2026-11-27
 
 - Add 27-day and 90-day history presets, adjacent interval navigation and return to present while preserving the 48-hour default.

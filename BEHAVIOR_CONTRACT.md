@@ -1,4 +1,4 @@
-# Space Weather Monitor 0.2.1 — Behavior Contract
+# Space Weather Monitor 0.2.2 — Behavior Contract
 
 ## Authority boundaries
 
@@ -90,6 +90,7 @@
 
 - The initial GTK idle refresh is one-shot and returns `False`; it cannot become a permanent idle loop.
 - Periodic polling uses a separate timeout callback and the configured polling interval.
+- With start-hidden enabled, startup checks actual panel usability every 250 ms for up to 15 seconds using a monotonic deadline. A usable panel keeps the main window hidden; expiry without a usable panel opens the window. Acquisition remains independent of panel readiness. Explicit visible startup does not wait for the panel.
 - Title-bar close hides the resident window when the panel is usable; explicit quit, `Ctrl+Q`, `SIGINT`, and `SIGTERM` converge on one shutdown path.
 - Startup requires exclusive canonical state-path ownership and a qualified journal. Maintenance commands classify, explicitly initialize or migrate state, or explicitly abandon unresolved notification exposure without starting monitoring. Migration requires the legacy writer to be stopped.
 - Shutdown stops new admission, removes refresh and status timers, cancels owned audio and gives qualified popup retirement priority within the single five-second budget. Remaining transport retirement and callback drain precede widget teardown and explicit quit. Unconfirmed retirement or uncommitted state cannot be reported as successful shutdown.

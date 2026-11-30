@@ -44,7 +44,7 @@ class NoaaClient:
         request = urllib.request.Request(
             url,
             headers={
-                "User-Agent": "SpaceWeatherMonitor/0.2.1 (+local desktop utility)",
+                "User-Agent": "SpaceWeatherMonitor/0.2.2 (+local desktop utility)",
                 "Accept": "application/json, text/plain;q=0.8, */*;q=0.1",
                 "Cache-Control": "no-cache",
             },
@@ -87,7 +87,7 @@ class NoaaClient:
         request = urllib.request.Request(
             url,
             headers={
-                "User-Agent": "SpaceWeatherMonitor/0.2.1 (+local desktop utility)",
+                "User-Agent": "SpaceWeatherMonitor/0.2.2 (+local desktop utility)",
                 "Accept": "text/plain, */*;q=0.1",
                 "Cache-Control": "no-cache",
             },

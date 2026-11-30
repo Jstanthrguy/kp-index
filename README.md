@@ -1,4 +1,4 @@
-# Space Weather Monitor 0.2.1
+# Space Weather Monitor 0.2.2
 
 Kp Index is a local GTK 3 desktop utility for Debian/XFCE that monitors NOAA SWPC planetary Kp and geomagnetic messages. No account or cloud service is required.
 
@@ -45,7 +45,7 @@ sha256sum --strict -c SHA256SUMS
 PYTHONDONTWRITEBYTECODE=1 ./run-tests.sh
 ```
 
-Version 0.2.1 was qualified with 832 offline tests and native GTK history rendering, navigation and sorting checks. Version 0.2.0 was qualified with 826 offline tests. Native GTK, D-Bus notification replacement/dismissal and audio backends were separately exercised on Debian 12/XFCE. These checks do not establish compatibility with every desktop or notification daemon.
+Version 0.2.2 corrects delayed panel readiness at login: start-hidden waits up to 15 seconds for a usable panel, then shows the main window only if necessary. It was qualified with 837 offline tests, a targeted live deployment and an operator-verified Debian 12/XFCE reboot. Version 0.2.1 was qualified with 832 offline tests and native GTK history rendering, navigation and sorting checks. Version 0.2.0 was qualified with 826 offline tests. Native GTK, D-Bus notification replacement/dismissal and audio backends were separately exercised on Debian 12/XFCE. These checks do not establish compatibility with every desktop or notification daemon.
 
 ## Install or upgrade
 
