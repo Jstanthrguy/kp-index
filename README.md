@@ -1,6 +1,12 @@
-# Space Weather Monitor 0.2.2
+# Kp Index — Space Weather Monitor
 
-Kp Index is a local GTK 3 desktop utility for Debian/XFCE that monitors NOAA SWPC planetary Kp and geomagnetic messages. No account or cloud service is required.
+**Version 0.2.2 · Python / GTK 3 · Debian 12 / XFCE**
+
+Kp Index is a local-first desktop space weather monitor that continuously retrieves NOAA Space Weather Prediction Center (SWPC) planetary Kp observations, forecasts and official geomagnetic messages. It provides configurable visual, desktop and spoken storm alerts, panel residency and persistent observational history.
+
+Designed for amateur radio operators, aurora observers, space weather enthusiasts and Linux desktop users. No account or cloud service is required; configuration and history remain local. NOAA data retrieval requires an Internet connection.
+
+Debian 12/XFCE is the qualified desktop environment. Other environments have not been independently qualified. Kp Index is an independent utility, not an official NOAA product.
 
 ## Features
 
@@ -171,3 +177,7 @@ The optional `--purge` argument also deletes the local configuration and state d
 ## Current boundary
 
 This utility excludes IMF/Bz, solar-wind modeling, aurora visibility modeling, local sky/cloud evaluation and flight-safety assertions. Kp and NOAA geomagnetic products are situational information, not a substitute for aircraft, GNSS or operator guidance.
+
+## License
+
+The application is licensed under the GNU General Public License, version 3 only (GPL-3.0-only). See [LICENSE](LICENSE). Independently distributed system dependencies retain their own licenses.
