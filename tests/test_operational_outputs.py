@@ -135,6 +135,31 @@ class CompositionTests(unittest.TestCase):
                               "ALERT: test", "body", "G1")
                 for i in reversed(range(count))]
 
+    def test_combined_kp_speaks_digits_but_preserves_notification(self):
+        batch = self.recognize(4.67)
+        audio, = batch.audio
+        notification, = batch.notifications
+        self.assertEqual(audio.kind, "kp_combined")
+        self.assertIn("Planetary Kp is 4.67 (Kp class 5)", notification.body)
+        self.assertEqual(audio.body, notification.body)
+        self.assertEqual(audio.steps[0].text,
+                         f"{audio.title}. {audio.body}".replace("4.67", "four point six seven"))
+
+    def test_speech_only_kp_preserves_zeroes_and_source(self):
+        for value, spoken in (("6.00", "six point zero zero"), ("5.03", "five point zero three"),
+                              ("7.30", "seven point three zero"), ("0.33", "zero point three three")):
+            with self.subTest(value=value):
+                event = AlertEvent("kp_speech", "Test", f"Planetary Kp is {value} from v4.67.",
+                                   allow_notification=False, allow_speech=True)
+                _, audio = self.outputs._freeze(event, NOW, self.outputs.state)
+                self.assertEqual(audio.steps[0].text, f"Test. Planetary Kp is {spoken} from v4.67.")
+
+    def test_official_speech_keeps_original_numbers(self):
+        event = AlertEvent("official_alert", "NOAA", "Planetary Kp is 4.67.", allow_speech=True,
+                           metadata={"key": "test"})
+        _, audio = self.outputs._freeze(event, NOW, self.outputs.state)
+        self.assertEqual(audio.steps[0].text, "NOAA. Planetary Kp is 4.67.")
+
     def test_recognition_persists_before_admission_without_ready_bus(self):
         batch = self.recognize()
         self.assertTrue(batch.committed)

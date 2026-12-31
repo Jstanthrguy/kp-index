@@ -7,6 +7,7 @@ transaction enters the notification state-transition owner at a time.
 """
 from __future__ import annotations
 
+import re
 from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -30,6 +31,20 @@ PERSISTENCE_RETRY_SECONDS = 5.0
 SHUTDOWN_SECONDS = 5.0
 POPUP_RETIREMENT_SECONDS = 3.0
 FAILURE_STATUSES = frozenset(("failed", "expired", "saturated", "uncertain"))
+
+
+_DIGITS = "zero one two three four five six seven eight nine".split()
+
+
+def _speech_text(event: AlertEvent) -> str:
+    """Speak the displayed Kp digits without changing the shared alert body."""
+    body = event.body
+    if event.kind in ("kp_speech", "kp_combined"):
+        match = re.match(r"Planetary Kp is ([0-9])\.([0-9])([0-9])\b", body)
+        if match:
+            whole, first, second = (_DIGITS[int(d)] for d in match.groups())
+            body = f"Planetary Kp is {whole} point {first} {second}" + body[match.end():]
+    return f"{event.title}. {body}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,7 +219,7 @@ class OperationalOutputs:
                 kp_class=category, suppression=self._suppression("notification", origin, now, state))
         steps = []
         if event.allow_speech and manual != "notification":
-            steps.append(AudioStep(Channel.SPEECH, f"{event.title}. {event.body}",
+            steps.append(AudioStep(Channel.SPEECH, _speech_text(event),
                                    int(self._config["speech_rate"]),
                                    self._suppression("speech", origin, now, state)))
         # Preserve critical tone eligibility independently of quiet hours.
