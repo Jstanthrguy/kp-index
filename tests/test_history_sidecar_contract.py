@@ -558,8 +558,9 @@ class HistorySidecarContractTests(unittest.TestCase):
         # output-coordinator integration; activation remains gated.
         # KPA-07B supersedes app.py and main.py for runtime bootstrap and shutdown.
         # KPH-08A accepts only the bounded startup panel-readiness correction in app.py.
+        # Details layout candidate: only dialog layout and Pango import differ.
         expected = {
-            APP_PATH: "77a18bd7e03098b067012657c890c42bb2d4f68e7e57307a63bd4a03ec5a9fdb",
+            APP_PATH: "776852eb399f23e09cf3a3ae02d141c06177271f4a39aa55b06a61c32e743594",
             MAIN_PATH: "5c4da26e38702da2b83cbfee3b13af034d3e727f585540de43174fcd280176c2",
             PACKAGE_ENTRY_PATH: "130acafaef8483625c857235eb995dace14121a5ba10eec2c7464c9f045153a7",
             WRITER_PATH: "9f56834abf2288a7bfe0e7192598caa508ad2cab7f43e07a90b0f84b0487d816",

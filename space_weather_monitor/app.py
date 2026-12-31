@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .appearance import (
     APPEARANCE_PALETTE_KEY,
@@ -359,13 +359,23 @@ class DetailsDialog(Gtk.Dialog):
         super().__init__(title="Space Weather Details", transient_for=parent, modal=True)
         self.add_button(Gtk.STOCK_CLOSE, Gtk.ResponseType.CLOSE)
         self.set_destroy_with_parent(True)
-        self.set_default_size(640, 620)
+        display = parent.get_display()
+        parent_window = parent.get_window()
+        monitor = display.get_monitor_at_window(parent_window) if parent_window is not None else display.get_primary_monitor()
+        if monitor is None:
+            monitor = display.get_monitor(0)
+        workarea = monitor.get_workarea() if monitor is not None else None
+        width = min(640, max(320, workarea.width - 48)) if workarea is not None else 640
+        height_limit = max(180, workarea.height - 96) if workarea is not None else 620
+        self.set_resizable(True)
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_hexpand(True)
+        scroller.set_vexpand(True)
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
         scroller.add(outer)
-        self.get_content_area().add(scroller)
+        self.get_content_area().pack_start(scroller, True, True, 0)
 
         now = utc_now()
         summary = Gtk.Grid(column_spacing=14, row_spacing=7)
@@ -442,20 +452,22 @@ class DetailsDialog(Gtk.Dialog):
         outer.pack_start(outlook_frame, False, False, 0)
 
         message_frame = Gtk.Frame(label="Latest official geomagnetic message")
-        message_scroller = Gtk.ScrolledWindow()
-        message_scroller.set_min_content_height(180)
-        message = Gtk.TextView()
-        message.set_editable(False)
-        message.set_cursor_visible(False)
-        message.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        message = Gtk.Label(xalign=0, yalign=0, margin=10)
+        message.set_selectable(True)
+        message.set_line_wrap(True)
+        message.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         if snapshot.alerts:
-            message.get_buffer().set_text(snapshot.alerts[0].message)
+            message.set_text(snapshot.alerts[0].message)
         else:
-            message.get_buffer().set_text("No current geomagnetic message was available.")
-        message_scroller.add(message)
-        message_frame.add(message_scroller)
-        outer.pack_start(message_frame, True, True, 0)
+            message.set_text("No current geomagnetic message was available.")
+        message_frame.add(message)
+        outer.pack_start(message_frame, False, False, 0)
 
+        # Measure wrapped content before mapping the dialog. A single expanding
+        # viewport handles exceptionally long messages and smaller displays.
+        outer.show_all()
+        _minimum, natural_height = outer.get_preferred_height_for_width(max(1, width - 32))
+        self.set_default_size(width, min(height_limit, max(260, natural_height + 64)))
         self.show_all()
 
     @staticmethod
